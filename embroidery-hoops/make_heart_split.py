@@ -15,12 +15,16 @@ import trimesh
 import make_hoops_v2 as v2
 import make_hoops_split as fs
 import make_heart_puffy as hp
+import make_heart_round as hr
 from make_heart_round import heart_around, flower_fill
 from make_heart_hoops import ray_outline, centre_line_y
 from make_hoops_v2 import loft, wave_band, to_cs, to_tm
 
 SIZES     = [60, 80, 100]
-MARGIN    = 7.0      # narrowest border between rim and heart edge
+MARGIN    = 3.0      # narrowest border between rim and heart edge (heart as small as the flower hoop)
+LOBE_K    = 0.45     # fuller heart: lobes closer together ...
+TIP_RATIO = 1.95     # ... and a shorter point -> smallest heart around the round opening
+PIN_ANGLES = (30, 150, 270)   # top is taken by the hanging hole; still symmetric about the Y axis
 RH        = fs.RH    # rim height per half (3.6) -> ring 7.2 mm, same ring as the flower hoop
 # dome of ONE half (the assembled heart is twice as thick)
 Z_EDGE    = 0.6
@@ -33,6 +37,7 @@ SEG, ARC, F_RIM = v2.SEG, v2.ARC, 1.2
 
 def half(D):
     Ri, Ro = (D + 2 * v2.RING_WALL) / 2 + v2.FABRIC_GAP, (D + 2 * v2.RING_WALL) / 2 + v2.FABRIC_GAP + v2.RIM_WIDTH
+    hr.LOBE_K, hr.TIP_RATIO = LOBE_K, TIP_RATIO
     heart, rl = heart_around(Ro + MARGIN)
     out = ray_outline(heart, (0.0, 0.0))
     # dome parameters for one half
@@ -50,7 +55,7 @@ def half(D):
 
     # decoration: hearts that follow the dome + wavy line on the rim
     y_dip, _ = centre_line_y(heart)
-    hole_c = (0.0, (Ro + y_dip) / 2)
+    hole_c = (0.0, (Ri + y_dip) / 2)               # in the top of the rim, between the opening and the dip
     hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.4, 24)
     face = heart.buffer(-4.0).difference(Point(0, 0).buffer(Ro + 2.5, 256)).difference(hole)
     motifs = flower_fill(face.buffer(-0.3), min_r=3.0, max_size=0.42 * rl)
@@ -69,7 +74,7 @@ def half(D):
     g = [(Ri - 0.2, -G - 0.5), (Ri + G, -0.3), (Ri + G, 0.3), (Ri - 0.2, G + 0.5)]
     body = body - Manifold.revolve(CrossSection([g]), SEG)
     rpin = (Ri + Ro) / 2
-    for a in fs.PIN_ANGLES:
+    for a in PIN_ANGLES:
         t = math.radians(a)
         body = body - Manifold.cylinder(fs.PIN_DEPTH + 1, fs.PIN_HOLE / 2, fs.PIN_HOLE / 2, 32).translate(
             [rpin * math.cos(t), rpin * math.sin(t), -1])
@@ -81,6 +86,20 @@ def plates_for(th, tr, tp, heart):
     from shapely.affinity import translate as T
     BED, M = 256.0, 3.0
     hb = heart.bounds
+    # try everything on ONE plate: two hearts side by side at the top, ring + pins underneath
+    w, h_ = hb[2] - hb[0], hb[3] - hb[1]
+    rr = (tr.bounds[1][0] - tr.bounds[0][0]) / 2
+    if 2 * w + 4 <= BED - 2 * M and h_ + 2 * rr + 4 <= BED - 2 * M:
+        x1, x2 = M - hb[0], M + w + 4 - hb[0]
+        y = BED - M - hb[3]
+        H1, H2 = T(heart, x1, y), T(heart, x2, y)
+        for rx in (BED / 2, M + rr, BED - M - rr):
+            ring_c = Point(rx, M + rr).buffer(rr)
+            if H1.buffer(2).disjoint(ring_c) and H2.buffer(2).disjoint(ring_c):
+                for px in (M + 9, BED - M - 9):
+                    pc = Point(px, M + 9).buffer(9)
+                    if pc.disjoint(ring_c.buffer(2)) and H1.buffer(2).disjoint(pc) and H2.buffer(2).disjoint(pc):
+                        return [[("half_1", th, (x1, y)), ("half_2", th, (x2, y)), ("ring", tr, (rx, M + rr)), ("pins", tp, (px, M + 9))]]
     hx, hy = M - hb[0], BED - M - hb[3]                     # heart at the top-left
     H_ = T(heart, hx, hy)
     rr = (tr.bounds[1][0] - tr.bounds[0][0]) / 2
