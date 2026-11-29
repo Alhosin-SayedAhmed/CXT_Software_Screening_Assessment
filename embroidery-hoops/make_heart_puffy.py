@@ -21,12 +21,14 @@ from make_heart_round import heart_around
 from make_heart_hoops import centre_line_y
 
 SIZES     = [60, 80, 100]
-MARGIN    = 10.0     # narrowest border between rim and heart edge
+MARGIN    = 3.0      # narrowest border between rim and heart edge (heart as small as the flower hoop)
+LOBE_K    = 0.45     # fuller heart: lobes closer together ...
+TIP_RATIO = 1.95     # ... and a shorter point
 Z_EDGE    = 1.6      # thickness at the outer edge
-Z_PEAK    = 14.0     # cushion height in the lobes / point (puffiness)
-EDGE_W    = 16.0     # width of the rounded outer shoulder (quarter-ellipse)
-Z_RIMJOIN = 7.2      # cushion height where it meets the round rim (rim top = 9 mm)
-INNER_W   = 14.0     # width of the rounded slope up from the rim
+Z_PEAK    = 13.0     # cushion height in the lobes / point (puffiness)
+EDGE_W    = 12.0     # width of the rounded outer shoulder (quarter-ellipse)
+Z_RIMJOIN = 6.0      # cushion height where it meets the round rim (rim top = 9 mm)
+INNER_W   = 10.0     # width of the rounded slope up from the rim
 SOFT_K    = 1.6      # softness of the blend between the outer shoulder and the inner slope
 RIPPLE_A  = 0.45     # ripple amplitude (mm), 0 = smooth
 RIPPLE_L  = 6.5      # ripple spacing (mm)
@@ -51,6 +53,34 @@ def heart_motif(cx, cy, size, ang):
     m = sscale(_UNIT_HEART, d, d, origin=(0, 0))
     m = srotate(m, math.degrees(ang) - 90.0, origin=(0, 0))
     return stranslate(m, cx, cy).simplify(0.03)
+
+def rich_decoration(heart, Ro, hole, rl, edge_in=1.2):
+    """More decoration for the heart: a raised piping line just inside the edge, a wavy lace line inside
+    it, then hearts of many sizes filling the free space (mirror-symmetric). Returns a shapely geometry."""
+    from shapely.geometry import LinearRing
+    from shapely.geometry.polygon import orient
+    from make_heart_hoops import resample, normals
+    from make_heart_round import flower_fill
+    allowed = heart.buffer(-edge_in).difference(Point(0, 0).buffer(Ro + 0.8, 256)).difference(hole)
+    parts = []
+    # 1) piping line 1.4 mm in from the edge
+    pipe = heart.buffer(-(edge_in + 1.0), 64)
+    parts.append(pipe.exterior.buffer(0.5, 4))
+    # 2) wavy lace line inside it
+    base = orient(heart.buffer(-(edge_in + 3.4), 64), 1.0)
+    Pw, Lw = resample(base.exterior.coords, 900)
+    Nw = normals(Pw)
+    n_w = max(12, int(round(Lw / 7.0)))
+    s_ = np.linspace(0, 2 * math.pi * n_w, len(Pw), endpoint=False)
+    parts.append(LinearRing(Pw + (1.1 * np.sin(s_))[:, None] * Nw).buffer(0.5, 4))
+    # 3) hearts of many sizes in the free space
+    free = heart.buffer(-(edge_in + 5.6), 64).difference(Point(0, 0).buffer(Ro + 2.0, 256)).difference(hole.buffer(0.6))
+    motifs = flower_fill(free.buffer(-0.3), min_r=2.0, max_size=0.40 * rl, gap=1.0)
+    parts += [heart_motif(x, y, sz, a) for x, y, sz, a in motifs]
+    deco = unary_union(parts).intersection(allowed)
+    deco = unary_union([g for g in getattr(deco, "geoms", [deco]) if g.area > 0.8]).simplify(0.03)
+    rich_decoration.motifs = motifs
+    return deco
 
 def height(t, ripples, u=None):
     """t = distance inside the heart edge, u = distance outside the rim (mm)."""
@@ -107,6 +137,8 @@ def frame(D, style="bedside", ripples=RIPPLES):
     Ri = (D + 2 * v2.RING_WALL) / 2 + v2.FABRIC_GAP
     Ro = Ri + v2.RIM_WIDTH
     f, c = FILLET, v2.RING_CHAMF
+    import make_heart_round as hr
+    hr.LOBE_K, hr.TIP_RATIO = LOBE_K, TIP_RATIO
     heart, rl = heart_around(Ro + MARGIN)
     heightfield_solid.r_rim = Ro
     out = ray_outline(heart, (0.0, 0.0))
@@ -124,12 +156,11 @@ def frame(D, style="bedside", ripples=RIPPLES):
 
     # ---- front decoration: flowers that follow the dome, wavy line on the rim ----
     y_dip, _ = centre_line_y(heart)
-    hole_c = (0.0, (Ro + y_dip) / 2)
+    hole_c = (0.0, (Ri + y_dip) / 2)                 # in the top of the rim (the rim touches the dip)
     hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.4, 24)
-    front_face = heart.buffer(-5.0).difference(Point(0, 0).buffer(Ro + 3.0, 256)).difference(hole)
-    flowers = flower_fill(front_face.buffer(-0.3), min_r=3.0, max_size=0.42 * rl)
     clean = lambda gg: unary_union([x for x in getattr(gg, "geoms", [gg]) if x.area > 1.0]).simplify(0.03)
-    pf = clean(unary_union([motif(x, y, sz, a) for x, y, sz, a in flowers]).intersection(front_face))
+    pf = clean(rich_decoration(heart, Ro, hole, rl))
+    flowers = rich_decoration.motifs
     body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ heightfield_solid(heart, ripples, lift=DECO_H))
     e = f + 0.4
     rim_face = Point(0, 0).buffer(Ro - e, 256).difference(Point(0, 0).buffer(Ri + e, 256))
@@ -148,7 +179,7 @@ def frame(D, style="bedside", ripples=RIPPLES):
     # ---- bed side: the same flowers raised, background recessed (bridged, no supports) ----
     if style == "bedside":
         back_face = heart.buffer(-(bev + 1.3)).difference(Point(0, 0).buffer(Ro + 0.9, 256)).difference(hole)
-        pb = clean(unary_union([motif(x, y, sz, a) for x, y, sz, a in flowers]).intersection(back_face))
+        pb = clean(rich_decoration(heart, Ro, hole, rl, edge_in=bev + 1.3).intersection(back_face))
         back_rim = Point(0, 0).buffer(Ro - e, 256).difference(Point(0, 0).buffer(Ri + c + e, 256))
         rb = clean(wave_band((Ri + c + Ro) / 2, 0.9, 24, 1.0).intersection(back_rim))
         bg = unary_union([back_face.difference(pb), back_rim.difference(rb)])

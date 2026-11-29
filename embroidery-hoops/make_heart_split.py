@@ -57,10 +57,9 @@ def half(D):
     y_dip, _ = centre_line_y(heart)
     hole_c = (0.0, (Ri + y_dip) / 2)               # in the top of the rim, between the opening and the dip
     hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.4, 24)
-    face = heart.buffer(-4.0).difference(Point(0, 0).buffer(Ro + 2.5, 256)).difference(hole)
-    motifs = flower_fill(face.buffer(-0.3), min_r=3.0, max_size=0.42 * rl)
     clean = lambda g: unary_union([x for x in getattr(g, "geoms", [g]) if x.area > 1.0]).simplify(0.03)
-    pf = clean(unary_union([hp.heart_motif(x, y, s, a) for x, y, s, a in motifs]).intersection(face))
+    pf = clean(hp.rich_decoration(heart, Ro, hole, rl))
+    motifs = hp.rich_decoration.motifs
     body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ hp.heightfield_solid(heart, False, lift=DECO_H))
     e = f + 0.4
     rim_face = Point(0, 0).buffer(Ro - e, 256).difference(Point(0, 0).buffer(Ri + e, 256))
