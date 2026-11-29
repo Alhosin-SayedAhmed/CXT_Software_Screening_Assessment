@@ -194,6 +194,7 @@ INDEX = BOM + """طارات التطريز — كل الملفات (Bambu Lab A1
 05_وردة_حتة_واحدة                  ← إطار حتة واحدة + حلقة بتكة (أ: من الناحيتين، ب: من ناحية واحدة)
 06_قلب_مجسم_حتة_واحدة              ← قلب منفوخ حتة واحدة + حلقة دايرية (أ / ب)
 07_احتياطي_وردة_من_غير_زخرفة        ← نفس 05 من غير زخرفة
+08_صور_وجدول_الأبعاد                ← صور كل الأشكال + جدول الطول والعرض والارتفاع
 
 الحلقات: في 01 و03 الحلقة لكل شكل ومقاس واحدة للوردة والقلب (وكمان 02 و04 مع بعض). و05 و06 نفس الحلقة الدايرية.\nماتخلطش حلقات/مسامير النسخة النحيفة مع العادية.
 """ + SETTINGS
@@ -222,6 +223,13 @@ def build():
                 assert plates, (folder, sub, D)
                 for p in plates:
                     shutil.copy(p, os.path.join(spath, "3MF_جاهز_للطباعة", plate_name(D, p, plates)))
+    # previews + dimension table
+    xp = os.path.join(ROOT, "08_صور_وجدول_الأبعاد"); os.makedirs(xp)
+    shutil.copy("جدول_الأبعاد.md", os.path.join(xp, "جدول_الأبعاد.md"))
+    for src, name in [(f"shapes_overview_{D}mm.png", f"شكل_كل_الطارات_مقاس_{D}_مم.png") for D in (30, 40, 60, 100)] + [
+            ("thin_vs_regular_60mm.png", "العادي_والنحيف_مقاس_60_مم.png"),
+            ("hearts_decoration_30_60mm.png", "زخرفة_القلوب_30_و60_مم.png")]:
+        if os.path.exists(src): shutil.copy(src, os.path.join(xp, name))
     # zips: everything, and STL only
     def zipdir(out, only_stl=False):
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
