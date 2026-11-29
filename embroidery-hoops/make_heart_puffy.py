@@ -55,26 +55,26 @@ def heart_motif(cx, cy, size, ang):
     return stranslate(m, cx, cy).simplify(0.03)
 
 def rich_decoration(heart, Ro, hole, rl, edge_in=1.2):
-    """More decoration for the heart: a raised piping line just inside the edge, a wavy lace line inside
-    it, then hearts of many sizes filling the free space (mirror-symmetric). Returns a shapely geometry."""
-    from shapely.geometry import LinearRing
+    """All-hearts decoration: a chain of small linked hearts running round the edge (one continuous
+    raised band), then hearts of many sizes filling the free space (mirror-symmetric)."""
     from shapely.geometry.polygon import orient
-    from make_heart_hoops import resample, normals
+    from make_heart_hoops import resample
     from make_heart_round import flower_fill
     allowed = heart.buffer(-edge_in).difference(Point(0, 0).buffer(Ro + 0.8, 256)).difference(hole)
     parts = []
-    # 1) piping line 1.4 mm in from the edge
-    pipe = heart.buffer(-(edge_in + 1.0), 64)
-    parts.append(pipe.exterior.buffer(0.5, 4))
-    # 2) wavy lace line inside it
-    base = orient(heart.buffer(-(edge_in + 3.4), 64), 1.0)
-    Pw, Lw = resample(base.exterior.coords, 900)
-    Nw = normals(Pw)
-    n_w = max(12, int(round(Lw / 7.0)))
-    s_ = np.linspace(0, 2 * math.pi * n_w, len(Pw), endpoint=False)
-    parts.append(LinearRing(Pw + (1.1 * np.sin(s_))[:, None] * Nw).buffer(0.5, 4))
-    # 3) hearts of many sizes in the free space
-    free = heart.buffer(-(edge_in + 5.6), 64).difference(Point(0, 0).buffer(Ro + 2.0, 256)).difference(hole.buffer(0.6))
+    # 1) chain of linked hearts along the edge, each pointing along the path (tip touches the next one)
+    path = orient(heart.buffer(-(edge_in + 2.0), 64), 1.0)
+    P, L = resample(path.exterior.coords, 4000)
+    s_chain = 3.0                                   # heart size -> ~3.5 mm wide
+    h_len = 1.15 * s_chain                          # heart length along the path
+    n = max(20, int(round(L / (0.92 * h_len))))
+    idx = (np.arange(n) * len(P) / n).astype(int)
+    for i0 in idx:
+        a, b = P[(i0 - 2) % len(P)], P[(i0 + 2) % len(P)]
+        tang = math.atan2(b[1] - a[1], b[0] - a[0])
+        parts.append(heart_motif(P[i0, 0], P[i0, 1], s_chain, tang + math.pi))   # tip points along the path
+    # 2) hearts of many sizes inside the chain
+    free = heart.buffer(-(edge_in + 4.4), 64).difference(Point(0, 0).buffer(Ro + 2.0, 256)).difference(hole.buffer(0.6))
     motifs = flower_fill(free.buffer(-0.3), min_r=2.0, max_size=0.40 * rl, gap=1.0)
     parts += [heart_motif(x, y, sz, a) for x, y, sz, a in motifs]
     deco = unary_union(parts).intersection(allowed)
@@ -164,8 +164,7 @@ def frame(D, style="bedside", ripples=RIPPLES):
     body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ heightfield_solid(heart, ripples, lift=DECO_H))
     e = f + 0.4
     rim_face = Point(0, 0).buffer(Ro - e, 256).difference(Point(0, 0).buffer(Ri + e, 256))
-    rf = clean(wave_band((Ri + Ro) / 2, 0.9, 24, 1.0).intersection(rim_face))
-    body = body + Manifold.extrude(to_cs(rf), v2.TEX_H + 0.05).translate([0, 0, H - 0.05])
+    rf = None                                       # rim kept plain: the decoration is hearts only
 
     # ---- bore, hanging hole, snap groove ----
     body = body - Manifold.cylinder(H + 2, Ri, Ri, SEG).translate([0, 0, -1])
@@ -181,8 +180,7 @@ def frame(D, style="bedside", ripples=RIPPLES):
         back_face = heart.buffer(-(bev + 1.3)).difference(Point(0, 0).buffer(Ro + 0.9, 256)).difference(hole)
         pb = clean(rich_decoration(heart, Ro, hole, rl, edge_in=bev + 1.3).intersection(back_face))
         back_rim = Point(0, 0).buffer(Ro - e, 256).difference(Point(0, 0).buffer(Ri + c + e, 256))
-        rb = clean(wave_band((Ri + c + Ro) / 2, 0.9, 24, 1.0).intersection(back_rim))
-        bg = unary_union([back_face.difference(pb), back_rim.difference(rb)])
+        bg = unary_union([back_face.difference(pb), back_rim])
         for _ in range(300):
             worst, at = 0.0, None
             for gg in getattr(bg, "geoms", [bg]):

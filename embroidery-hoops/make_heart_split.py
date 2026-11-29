@@ -63,8 +63,7 @@ def half(D):
     body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ hp.heightfield_solid(heart, False, lift=DECO_H))
     e = f + 0.4
     rim_face = Point(0, 0).buffer(Ro - e, 256).difference(Point(0, 0).buffer(Ri + e, 256))
-    rf = clean(wave_band((Ri + Ro) / 2, 0.9, 24, 1.0).intersection(rim_face))
-    body = body + Manifold.extrude(to_cs(rf), v2.TEX_H + 0.05).translate([0, 0, RH - 0.05])
+    # rim kept plain: the decoration is hearts only
 
     # bore, hanging hole, half of the snap groove at the mating face, recessed pin holes
     body = body - Manifold.cylinder(30, Ri, Ri, SEG).translate([0, 0, -1])
