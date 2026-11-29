@@ -54,13 +54,14 @@ def heart_motif(cx, cy, size, ang):
     m = srotate(m, math.degrees(ang) - 90.0, origin=(0, 0))
     return stranslate(m, cx, cy).simplify(0.03)
 
-def rich_decoration(heart, Ro, hole, rl, edge_in=1.2):
+def rich_decoration(heart, Ro, hole, rl, edge_in=1.2, rim_poly=None):
     """All-hearts decoration: a chain of small linked hearts running round the edge (one continuous
     raised band), then hearts of many sizes filling the free space (mirror-symmetric)."""
     from shapely.geometry.polygon import orient
     from make_heart_hoops import resample
     from make_heart_round import flower_fill
-    allowed = heart.buffer(-edge_in).difference(Point(0, 0).buffer(Ro + 0.8, 256)).difference(hole)
+    rimb = (lambda d: rim_poly.buffer(d, 64)) if rim_poly is not None else (lambda d: Point(0, 0).buffer(Ro + d, 256))
+    allowed = heart.buffer(-edge_in).difference(rimb(0.8)).difference(hole)
     parts = []
     # 1) chain of linked hearts along the edge, each pointing along the path (tip touches the next one)
     path = orient(heart.buffer(-(edge_in + 2.0), 64), 1.0)
@@ -74,7 +75,7 @@ def rich_decoration(heart, Ro, hole, rl, edge_in=1.2):
         tang = math.atan2(b[1] - a[1], b[0] - a[0])
         parts.append(heart_motif(P[i0, 0], P[i0, 1], s_chain, tang + math.pi))   # tip points along the path
     # 2) hearts of many sizes inside the chain
-    free = heart.buffer(-(edge_in + 4.4), 64).difference(Point(0, 0).buffer(Ro + 2.0, 256)).difference(hole.buffer(0.6))
+    free = heart.buffer(-(edge_in + 4.4), 64).difference(rimb(2.0)).difference(hole.buffer(0.6))
     motifs = flower_fill(free.buffer(-0.3), min_r=2.0, max_size=0.40 * rl, gap=1.0)
     parts += [heart_motif(x, y, sz, a) for x, y, sz, a in motifs]
     deco = unary_union(parts).intersection(allowed)
@@ -103,7 +104,11 @@ def heightfield_solid(heart, ripples, lift=0.0):
     X, Y = np.meshgrid(xs, ys)
     pts = shapely.points(X.ravel(), Y.ravel())
     t = shapely.distance(heart.exterior, pts) * np.where(shapely.contains(heart, pts), 1, -1)
-    u = np.hypot(X, Y) - heightfield_solid.r_rim
+    rim_poly = getattr(heightfield_solid, "rim_poly", None)
+    if rim_poly is not None:                       # any opening shape: distance outside the rim outline
+        u = (shapely.distance(rim_poly.exterior, pts) * np.where(shapely.contains(rim_poly, pts), -1, 1)).reshape(X.shape)
+    else:
+        u = np.hypot(X, Y) - heightfield_solid.r_rim
     Z = height(t.reshape(X.shape), ripples, u) + lift
     ny, nx = Z.shape
     top = np.c_[X.ravel(), Y.ravel(), Z.ravel()]

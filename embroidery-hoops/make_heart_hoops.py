@@ -47,7 +47,9 @@ ARC          = 8
 # ---------------------------------------------------------------- heart curve
 def resample(ring_xy, n, start_top=True):
     """Uniform arc-length resampling of a closed CCW curve, starting at the top centre."""
-    pts = np.asarray(ring_xy)
+    import shapely
+    from shapely.geometry import LinearRing
+    pts = np.asarray(shapely.segmentize(LinearRing(np.asarray(ring_xy)), 0.25).coords)   # dense: exact top centre
     if np.allclose(pts[0], pts[-1]): pts = pts[:-1]
     if start_top:
         upper = np.where(pts[:, 1] > pts[:, 1].mean())[0]

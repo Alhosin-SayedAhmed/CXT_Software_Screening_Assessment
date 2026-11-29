@@ -1,0 +1,256 @@
+"""
+Two-half hoops (flower frame or heart frame) with ANY inner opening shape and size.
+
+  openings : round, oval (taller than wide), square (rounded corners), heart
+  sizes    : 30, 40, 60, 80, 100 mm  = width of the fabric opening
+  designs  : flower = two identical halves with petals + flowers/leaves/wavy line
+             heart  = two identical puffy heart halves decorated with hearts
+  same system everywhere: halves print flat (decoration up), 3 recessed pin holes, separate pins,
+  snap ring whose bead clicks into a groove split at the mating plane, no supports.
+
+The rim, ring, groove and the bore all follow the opening shape: they are sweeps of a 2D (offset, z)
+profile along the opening curve (normal offsets), so every shape keeps the same snap fit.
+"""
+import math, os, sys
+import numpy as np
+import shapely
+from manifold3d import Manifold, CrossSection
+from shapely.geometry import Point, Polygon, LinearRing, box
+from shapely.geometry.polygon import orient
+from shapely.affinity import translate as T, rotate as R
+from shapely.ops import unary_union
+import trimesh
+import make_hoops_v2 as v2
+import make_hoops_split as fs
+import make_heart_puffy as hp
+import make_heart_round as hr
+from make_heart_hoops import resample, normals, heart_curve, sweep, ray_outline, centre_line_y
+from make_hoops_v2 import loft, fillet_pts, to_cs, to_tm, mini_flower, leaf_pair
+
+SHAPES = ["round", "oval", "square", "heart"]
+SIZES = [30, 40, 60, 80, 100]
+DESIGNS = ["flower", "heart"]
+OVAL_K = 1.3                      # oval height = 1.3 x width
+G, RW, RT, PH = v2.FABRIC_GAP, v2.RIM_WIDTH, fs.RH, fs.PH
+D_RIM = G + RW                    # rim outer offset from the ring's outer surface
+N = 720
+
+# ---------------------------------------------------------------- opening curve (= ring outer surface)
+def opening(shape, D):
+    W = D + 2 * v2.RING_WALL
+    if shape == "heart":
+        base, P, Nn, L = heart_curve(W, None, 6.5, 5.0)       # dip rounding > rim offset, tip > ring wall
+        P = symmetric(P)
+        return Polygon(P), P, normals(P), L
+    if shape == "round":
+        poly = Point(0, 0).buffer(W / 2, 360)
+    elif shape == "oval":
+        t = np.linspace(0, 2 * math.pi, 720, endpoint=False)
+        poly = Polygon(np.c_[W / 2 * np.cos(t), OVAL_K * W / 2 * np.sin(t)])
+    elif shape == "square":
+        rc = max(6.0, 0.16 * W)
+        poly = box(-W / 2, -W / 2, W / 2, W / 2).buffer(-rc, 64).buffer(rc, 64)
+    poly = shapely.segmentize(orient(poly, 1.0), 0.25)        # dense points so the top centre is found exactly
+    P, L = resample(poly.exterior.coords, N)
+    P = symmetric(P)
+    return Polygon(P), P, normals(P), L
+
+def symmetric(P):
+    """Make the curve exactly mirror-symmetric about the Y axis (sample 0 is the top centre),
+    so the turned-over half lines up perfectly (pins, holes, rim)."""
+    n = len(P)
+    mirror = P[(-np.arange(n)) % n] * np.array([-1.0, 1.0])
+    Q = (P + mirror) / 2
+    Q[0, 0] = 0.0
+    if n % 2 == 0: Q[n // 2, 0] = 0.0
+    return Q
+
+def offset(P, Nn, d):
+    return Polygon(P + d * Nn)
+
+def rim_profile(top, f=1.2, arc=8):
+    prof = [(G, 0.0), (D_RIM, 0.0)]
+    for a in np.linspace(0, math.pi / 2, arc + 1):
+        prof.append((D_RIM - f + f * math.cos(a), top - f + f * math.sin(a)))
+    for a in np.linspace(math.pi / 2, math.pi, arc + 1)[1:]:
+        prof.append((G + f + f * math.cos(a), top - f + f * math.sin(a)))
+    return prof
+
+def ring(shape, D):
+    base, P, Nn, L = opening(shape, D)
+    c, H, b = v2.RING_CHAMF, 2 * RT, v2.BEAD
+    m = H / 2
+    prof = [(-v2.RING_WALL, 0), (-c, 0), (0, c), (0, m - 2 * b), (b, m - b), (b, m + b), (0, m + 2 * b),
+            (0, H - c), (-c, H), (-v2.RING_WALL, H)]
+    return sweep(P, Nn, prof)
+
+def common_cuts(body, P, Nn, hole_c):
+    """bore, hanging hole, half of the snap groove at the mating face, 3 recessed pin holes."""
+    body = body - Manifold.extrude(to_cs(offset(P, Nn, G)), 40).translate([0, 0, -1])
+    body = body - Manifold.cylinder(40, v2.HANG_HOLE_D / 2, v2.HANG_HOLE_D / 2, 32).translate([hole_c[0], hole_c[1], -1])
+    Gr = v2.GROOVE
+    body = body - sweep(P, Nn, [(G - 0.2, -Gr - 0.5), (G + Gr, -0.3), (G + Gr, 0.3), (G - 0.2, Gr + 0.5)])
+    mid = P + (G + RW / 2) * Nn                       # pins on the rim centre line at 1/6, 1/2, 5/6 (symmetric)
+    for frac in (1 / 6, 1 / 2, 5 / 6):
+        x, y = mid[int(round(frac * len(mid))) % len(mid)]
+        body = body - Manifold.cylinder(fs.PIN_DEPTH + 1, fs.PIN_HOLE / 2, fs.PIN_HOLE / 2, 32).translate([x, y, -1])
+    return body
+
+def pin_positions(shape, D):
+    base, P, Nn, L = opening(shape, D)
+    mid = P + (G + RW / 2) * Nn
+    return [tuple(mid[int(round(f * len(mid))) % len(mid)]) for f in (1 / 6, 1 / 2, 5 / 6)]
+
+def star_outline(poly):
+    minx, miny, maxx, maxy = poly.bounds
+    for cy in [(miny + maxy) / 2, (miny + maxy) / 2 - 0.08 * (maxy - miny), poly.centroid.y, 0.0]:
+        try:
+            return ray_outline(poly, (0.0, cy)), (0.0, cy)
+        except AssertionError:
+            continue
+    raise RuntimeError("outline not star-shaped")
+
+# ---------------------------------------------------------------- flower half
+def flower_half(shape, D):
+    base, P, Nn, L = opening(shape, D)
+    rim_out = base.buffer(D_RIM, 64)
+    d_sc = D_RIM + fs.PETAL_OFF
+    sc_poly = orient(base.buffer(d_sc, 64), 1.0)
+    S, Ls = resample(sc_poly.exterior.coords, 2400)
+    S = symmetric(S)
+    SN = normals(S)
+    n_p = 12
+    idx = (np.arange(n_p) * len(S) / n_p).astype(int)
+    rp = fs.PETAL_K * 0.989 * Ls / n_p
+    outline = unary_union([sc_poly] + [Point(*S[i]).buffer(rp, 64) for i in idx])
+    if outline.geom_type != "Polygon":                     # drop tiny slivers, keep the flower
+        outline = max(outline.geoms, key=lambda g: g.area)
+    outline = Polygon(outline.exterior)
+    out, ctr = star_outline(outline)
+    Rtip = np.linalg.norm(out, axis=1).max()
+    F = fs.F_PLATE
+    plate = loft(out, [(0.0, 1.0)] + [(PH - F + dz, 1 - ins / Rtip) for dz, ins in fillet_pts(F)]).translate([ctr[0], ctr[1], 0])
+    body = plate + sweep(P, Nn, rim_profile(RT, fs.F_RIM))
+    hole_c = tuple(S[idx[0]])
+    body = common_cuts(body, P, Nn, hole_c)
+    # decoration
+    hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.2, 24)
+    plate_face = outline.buffer(-(F + 0.9)).difference(rim_out.buffer(0.9, 64)).difference(hole)
+    e = fs.F_RIM + 0.4
+    rim_face = base.buffer(D_RIM - e, 64).difference(offset(P, Nn, G + e))
+    shapes_ = []
+    for k, i in enumerate(idx):
+        a = math.atan2(SN[i, 1], SN[i, 0])
+        if k: shapes_.append(mini_flower(*(S[i] + 0.30 * rp * SN[i]), 1.05 * rp, a))
+        j = (i + len(S) // (2 * n_p)) % len(S)
+        shapes_.append(leaf_pair(*(S[j] - SN[j] * (fs.PETAL_OFF - 1.6)), 0.75 * rp, math.atan2(SN[j, 1], SN[j, 0])))
+    clean = lambda g: unary_union([x for x in getattr(g, "geoms", [g]) if x.area > 1.0]).simplify(0.03)
+    pf = clean(unary_union(shapes_).intersection(plate_face))
+    n_w = max(10, int(round(L / 12.0)))
+    s_ = np.linspace(0, 2 * math.pi * n_w, len(P), endpoint=False)
+    wave = LinearRing(P + (G + RW / 2 + 0.9 * np.sin(s_))[:, None] * Nn).buffer(0.5, 4)
+    rf = clean(wave.intersection(rim_face))
+    if not pf.is_empty: body = body + Manifold.extrude(to_cs(pf), v2.TEX_H + 0.05).translate([0, 0, PH - 0.05])
+    if not rf.is_empty: body = body + Manifold.extrude(to_cs(rf), v2.TEX_H + 0.05).translate([0, 0, RT - 0.05])
+    flower_half.footprint = outline
+    return body
+
+# ---------------------------------------------------------------- heart half
+def outer_heart_around(target):
+    """Smallest classic heart (fuller proportions) that contains the polygon `target`."""
+    hr.LOBE_K, hr.TIP_RATIO = 0.45, 1.95
+    minx, miny, maxx, maxy = target.bounds
+    rl0 = max(maxx - minx, maxy - miny) / 2.6 / 1.0
+    for rl in np.arange(rl0 * 0.8, rl0 * 3, 0.4):
+        h = hr.classic_heart(rl)
+        hb = h.bounds
+        # vertical placements that could fit, best clearance first
+        best = None
+        for dy in np.arange((maxy - hb[3]) , (miny - hb[1]) + 0.01, 0.5) if (miny - hb[1]) >= (maxy - hb[3]) else []:
+            hh = T(h, 0, dy)
+            if hh.contains(target):
+                c = hh.exterior.distance(target)
+                if best is None or c > best[0]: best = (c, hh)
+        if best: return orient(best[1], 1.0), rl
+    raise RuntimeError("no heart found")
+
+HEART_MARGIN = 3.0
+def heart_half(shape, D):
+    base, P, Nn, L = opening(shape, D)
+    rim_out = base.buffer(D_RIM, 64)
+    heart, rl = outer_heart_around(rim_out.buffer(HEART_MARGIN, 64))
+    out, ctr = star_outline(heart)
+    hp.Z_EDGE, hp.Z_PEAK, hp.EDGE_W, hp.Z_RIMJOIN, hp.INNER_W = 0.6, 3.4, 13.0, 2.0, 11.0
+    hp.heightfield_solid.rim_poly = rim_out
+    outer = loft(out, [(0.0, 1.0), (20.0, 1.0)]).translate([ctr[0], ctr[1], 0])
+    body = (outer ^ hp.heightfield_solid(heart, False)) + sweep(P, Nn, rim_profile(RT, 1.2))
+    hole_c = tuple(P[0] + (G + RW / 2 + 1.5) * Nn[0])          # top of the rim, half into the plate
+    hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.4, 24)
+    clean = lambda g: unary_union([x for x in getattr(g, "geoms", [g]) if x.area > 1.0]).simplify(0.03)
+    pf = clean(hp.rich_decoration(heart, None, hole, rl, rim_poly=rim_out))
+    if not pf.is_empty:
+        body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ hp.heightfield_solid(heart, False, lift=0.5))
+    body = common_cuts(body, P, Nn, hole_c)
+    heart_half.footprint = heart
+    return body
+
+# ---------------------------------------------------------------- packing on the A1 bed
+def pack(items, BED=256.0, M=3.0, step=4.0):
+    """items: [(name, mesh, footprint polygon)] -> list of plates [(name, mesh, dx, dy, rot)]"""
+    plates = []
+    for name, mesh, fp in items:
+        placed = False
+        for plate in plates:
+            for rot in (0, 180):
+                f = R(fp, rot, origin=(0, 0))
+                b = f.bounds
+                for y in np.arange(M - b[1], BED - M - b[3] + 1e-6, step):
+                    for x in np.arange(M - b[0], BED - M - b[2] + 1e-6, step):
+                        g = T(f, x, y)
+                        if all(g.buffer(2).disjoint(o) for o in plate["occ"]):
+                            plate["occ"].append(g); plate["items"].append((name, mesh, x, y, rot)); placed = True
+                            break
+                    if placed: break
+                if placed: break
+            if placed: break
+        if not placed:
+            b = fp.bounds
+            x, y = M - b[0], M - b[1]
+            assert b[2] - b[0] <= BED - 2 * M and b[3] - b[1] <= BED - 2 * M, (name, b)
+            plates.append({"occ": [T(fp, x, y)], "items": [(name, mesh, x, y, 0)]})
+    return [p["items"] for p in plates]
+
+def build(design, shape, D, out):
+    half = flower_half if design == "flower" else heart_half
+    m = half(shape, D)
+    assert m.status().name == "NoError" and len(m.decompose()) == 1, (design, shape, D, "not one solid")
+    th = to_tm(m); assert th.is_watertight
+    rname = os.path.join(out, f"shp_ring_{shape}_{D}mm.stl")
+    if not os.path.exists(rname):
+        to_tm(ring(shape, D)).export(rname)
+    tr = trimesh.load(rname, process=False)
+    tp = trimesh.load(os.path.join(out, "split_pins.stl"), process=False)
+    th.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm_half.stl"))
+    fp = half.footprint
+    ring_fp = shapely.MultiPoint(np.asarray(tr.vertices)[:, :2]).convex_hull
+    pins_fp = box(*tp.bounds[0][:2], *tp.bounds[1][:2])
+    plates = pack([("half_1", th, fp), ("half_2", th, fp), ("ring", tr, ring_fp), ("pins", tp, pins_fp)])
+    for k, items in enumerate(plates, 1):
+        sc = trimesh.Scene()
+        for name, mesh, x, y, rot in items:
+            mm = mesh.copy()
+            if rot: mm.apply_transform(trimesh.transformations.rotation_matrix(math.radians(rot), [0, 0, 1]))
+            sc.add_geometry(mm.apply_translation([x - 128, y - 128, 0]), node_name=name)
+        sc.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm_plate_{k}.3mf"))
+    e = th.bounds[1] - th.bounds[0]
+    return f"{design:6s} {shape:6s} {D:3d}mm  {e[0]:.0f} x {e[1]:.0f} mm  plates {len(plates)}"
+
+if __name__ == "__main__":
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stl"); os.makedirs(out, exist_ok=True)
+    designs = [a[2:] for a in sys.argv[1:] if a.startswith("d:")] or DESIGNS      # e.g. d:flower
+    shapes = [a[2:] for a in sys.argv[1:] if a.startswith("s:")] or SHAPES       # e.g. s:oval
+    sizes = [int(a) for a in sys.argv[1:] if a.isdigit()] or SIZES
+    for design in designs:
+        for shape in shapes:
+            for D in sizes:
+                print(build(design, shape, D, out), flush=True)

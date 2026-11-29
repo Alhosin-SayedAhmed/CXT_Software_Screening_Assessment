@@ -11,3 +11,4 @@ __pycache__/
 # regenerable master bundle (built by embroidery-hoops/package_all.py)
 embroidery-hoops/طارات_التطريز_كل_الملفات/
 embroidery-hoops/طارات_التطريز_كل_الملفات.zip
+embroidery-hoops/stl/shp_*
