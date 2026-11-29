@@ -53,27 +53,31 @@ SHAPE_SIZES = (30, 40, 60, 80, 100)
 SHAPES_AR = [("round", "1_فتحة_دايرية", "دايرية"), ("oval", "2_فتحة_بيضاوي", "بيضاوي"),
              ("square", "3_فتحة_مربعة", "مربعة"), ("heart", "4_فتحة_قلب", "قلب")]
 
-def files_shape(design, shape):
+def files_shape(design, shape, sfx=""):
     def f(D):
-        return [(f"stl/shp_{design}_{shape}_{D}mm_half.stl", f"1_نص_الإطار_اطبعه_مرتين_{D}مم.stl"),
-                (f"stl/shp_ring_{shape}_{D}mm.stl", f"2_الحلقة_{D}مم.stl"),
-                ("stl/split_pins.stl", "3_المسامير_4_قطع.stl")]
+        return [(f"stl/shp_{design}_{shape}_{D}mm{sfx}_half.stl", f"1_نص_الإطار_اطبعه_مرتين_{D}مم.stl"),
+                (f"stl/shp_ring_{shape}_{D}mm{sfx}.stl", f"2_الحلقة_{D}مم.stl"),
+                (f"stl/split_pins{sfx}.stl", "3_المسامير_4_قطع.stl")]
     return f
 
-def dims_table(design):
+def dims_table(design, sfx=""):
     import trimesh
     lines = ["المقاس الخارجي للإطار (عرض × طول) لكل فتحة ومقاس:"]
     for shape, _, ar in SHAPES_AR:
         row = []
         for D in SHAPE_SIZES:
-            t = trimesh.load(f"stl/shp_{design}_{shape}_{D}mm_half.stl", process=False)
+            t = trimesh.load(f"stl/shp_{design}_{shape}_{D}mm{sfx}_half.stl", process=False)
             e = t.bounds[1] - t.bounds[0]
             row.append(f"{D}: {e[0]:.0f}×{e[1]:.0f}")
         lines.append(f"  فتحة {ar:7s}: " + " | ".join(row) + " مم")
     return "\n".join(lines) + "\n"
 
-def shape_variants(design):
-    return [(folder, files_shape(design, shape), f"shp_{design}_{shape}_{{D}}mm_plate_*.3mf") for shape, folder, _ in SHAPES_AR]
+def shape_variants(design, sfx=""):
+    return [(folder, files_shape(design, shape, sfx), f"shp_{design}_{shape}_{{D}}mm{sfx}_plate_*.3mf") for shape, folder, _ in SHAPES_AR]
+
+THIN_TXT = ("نسخة نحيفة: الحافة 5.2 مم بدل 7.2، وتخانة البتلات/النفخة أقل، والحلقة ارتفاعها 5.2 مم.\n"
+            "الحلقة والمسامير بتوع النسخة النحيفة مختلفين عن العادية — استخدمهم مع بعض بس.\n"
+            "المسامير النحيفة أقصر (2.8 مم) والخروم أقل عمق (1.6 مم).\n")
 
 OPENINGS_TXT = ("الفتحة اللي جوه (والحلقة) بأربع أشكال: دايرية، بيضاوي (أطول من عرضها)، مربعة (أركان مدوّرة)، قلب.\n"
                 "المقاسات: 30، 40، 60، 80، 100 مم = عرض فتحة القماش.\n"
@@ -108,7 +112,15 @@ DESIGNS = [
   + OPENINGS_TXT + "\n" + dims_table("flower") + PINS,
   ["shapes_overview_60mm.png", "shapes_overview_30mm.png", "shapes_overview_100mm.png", "split_hoop_80mm.png"],
   shape_variants("flower"), SHAPE_SIZES),
- ("02_قلب_نصين_مزخرف_من_الناحيتين",
+ ("02_وردة_نصين_نحيفة",
+  "طارة وردة — نصين متطابقين — مزخرفة من الناحيتين — نسخة نحيفة (من غير دعامات)\n"
+  "==============================================================\n"
+  + THIN_TXT +
+  "اطبع نص الإطار مرتين (الناحية المستوية على البليتة والزخرفة لفوق) + الحلقة + ملف المسامير.\n"
+  + OPENINGS_TXT + "\n" + dims_table("flower", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
+  ["thin_vs_regular_60mm.png", "shapes_overview_60mm.png"],
+  shape_variants("flower", "_thin"), SHAPE_SIZES),
+ ("03_قلب_نصين_مزخرف_من_الناحيتين",
   "طارة قلب مجسّم — نصين متطابقين — منفوخ ومزخرف بقلوب من الناحيتين (من غير دعامات)\n"
   "==============================================================\n"
   "اطبع نص القلب مرتين (الناحية المستوية على البليتة والنفخة لفوق) + الحلقة + ملف المسامير.\n"
@@ -117,7 +129,15 @@ DESIGNS = [
   + OPENINGS_TXT + "\n" + dims_table("heart") + PINS,
   ["shapes_overview_60mm.png", "heart_split_80mm.png", "heart_motif_map_80mm.png"],
   shape_variants("heart"), SHAPE_SIZES),
- ("03_وردة_حتة_واحدة",
+ ("04_قلب_نصين_نحيف",
+  "طارة قلب مجسّم — نصين متطابقين — منفوخ ومزخرف بقلوب من الناحيتين — نسخة نحيفة (من غير دعامات)\n"
+  "==============================================================\n"
+  + THIN_TXT +
+  "اطبع نص القلب مرتين (الناحية المستوية على البليتة والنفخة لفوق) + الحلقة + ملف المسامير.\n"
+  + OPENINGS_TXT + "\n" + dims_table("heart", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
+  ["thin_vs_regular_60mm.png", "shapes_overview_60mm.png"],
+  shape_variants("heart", "_thin"), SHAPE_SIZES),
+ ("05_وردة_حتة_واحدة",
   "طارة وردة — الإطار حتة واحدة + حلقة بتكة (من غير دعامات)\n"
   "==============================================================\n"
   "أ: مزخرفة من الناحيتين — الضهر على البليتة وعليه الزخرفة بارزة والأرضية غاطسة.\n"
@@ -126,7 +146,7 @@ DESIGNS = [
   ["motif_map_80mm.png", "back_map_80mm.png", "section_compare_80mm.png"],
   [("أ_مزخرفة_من_الناحيتين", files_onepiece("hoop", "2side"), "hoop_{D}mm_2side_plate*.3mf"),
    ("ب_مزخرفة_من_ناحية_واحدة", files_onepiece("hoop", "1side"), "hoop_{D}mm_1side_plate*.3mf")], SIZES),
- ("04_قلب_مجسم_حتة_واحدة",
+ ("06_قلب_مجسم_حتة_واحدة",
   "طارة قلب مجسّم (منفوخ لحد ~12 مم) — بنفس مقاس الوردة — الإطار حتة واحدة + حلقة دايرية بتكة (من غير دعامات)\n"
   "==============================================================\n"
   "الزخرفة كلها قلوب: سلسلة قلوب صغيرة ماشية على حرف القلب + قلوب كبيرة وصغيرة جوه.\n"
@@ -140,7 +160,7 @@ DESIGNS = [
   ["heart_puffy_80mm.png", "heart_motif_map_80mm.png"],
   [("أ_مزخرف_من_الناحيتين", files_onepiece("heartp", "2side"), "heartp_{D}mm_2side_plate*.3mf"),
    ("ب_مزخرف_من_ناحية_واحدة", files_onepiece("heartp", "1side"), "heartp_{D}mm_1side_plate*.3mf")], SIZES),
- ("05_احتياطي_وردة_من_غير_زخرفة",
+ ("07_احتياطي_وردة_من_غير_زخرفة",
   "نسخة احتياطي: نفس طارة الوردة الحتة الواحدة بس من غير زخرفة (لو الـ Slicer علّق).\n"
   "==============================================================\n" + SNAP,
   [],
@@ -150,19 +170,21 @@ DESIGNS = [
 
 INDEX = BOM + """طارات التطريز — كل الملفات (Bambu Lab A1)
 ==========================================
-كل تصميم في فولدر لوحده. التصميمين النصين (01 و02) جواهم فولدر لكل شكل فتحة (دايرية / بيضاوي / مربعة / قلب)
+كل تصميم في فولدر لوحده. التصميمات النصين (01 لـ 04) جواهم فولدر لكل شكل فتحة (دايرية / بيضاوي / مربعة / قلب)
 وجوه كل شكل فولدر لكل مقاس (30 / 40 / 60 / 80 / 100 مم). باقي التصميمات: فولدر لكل مقاس (60 / 80 / 100).
 وجوه كل مقاس:
    STL/                    ← القطع لوحدها، مترقّمة بالترتيب (اطبع كل واحدة على حسب اسمها)
    3MF_جاهز_للطباعة/       ← نفس القطع مترتبة على بليتة A1 — افتحه في Bambu Studio واطبع على طول
 
-01_وردة_نصين_مزخرفة_من_الناحيتين   ← الأخف: نصين متطابقين + حلقة + مسامير — 4 أشكال فتحة × 5 مقاسات
-02_قلب_نصين_مزخرف_من_الناحيتين     ← قلب منفوخ من الناحيتين: نصين + حلقة + مسامير — 4 أشكال فتحة × 5 مقاسات
-03_وردة_حتة_واحدة                  ← إطار حتة واحدة + حلقة بتكة (أ: من الناحيتين، ب: من ناحية واحدة)
-04_قلب_مجسم_حتة_واحدة              ← قلب منفوخ حتة واحدة + حلقة دايرية (أ / ب)
-05_احتياطي_وردة_من_غير_زخرفة        ← نفس 03 من غير زخرفة
+01_وردة_نصين_مزخرفة_من_الناحيتين   ← نصين متطابقين + حلقة + مسامير — 4 أشكال فتحة × 5 مقاسات
+02_وردة_نصين_نحيفة                 ← نفس 01 بس أنحف وأخف (حافة 5.2 مم)
+03_قلب_نصين_مزخرف_من_الناحيتين     ← قلب منفوخ من الناحيتين: نصين + حلقة + مسامير — 4 أشكال × 5 مقاسات
+04_قلب_نصين_نحيف                   ← نفس 03 بس أنحف وأخف
+05_وردة_حتة_واحدة                  ← إطار حتة واحدة + حلقة بتكة (أ: من الناحيتين، ب: من ناحية واحدة)
+06_قلب_مجسم_حتة_واحدة              ← قلب منفوخ حتة واحدة + حلقة دايرية (أ / ب)
+07_احتياطي_وردة_من_غير_زخرفة        ← نفس 05 من غير زخرفة
 
-الحلقات: في 01 و02 الحلقة لكل شكل فتحة ومقاس واحدة للوردة والقلب. و03 و04 نفس الحلقة الدايرية.
+الحلقات: في 01 و03 الحلقة لكل شكل ومقاس واحدة للوردة والقلب (وكمان 02 و04 مع بعض). و05 و06 نفس الحلقة الدايرية.\nماتخلطش حلقات/مسامير النسخة النحيفة مع العادية.
 """ + SETTINGS
 
 def build():
@@ -201,6 +223,13 @@ def build():
         print(out, len(zz.namelist()), "files", round(os.path.getsize(out) / 1e6, 1), "MB", "ok" if zz.testzip() is None else "BAD")
     zipdir(ROOT + ".zip")
     zipdir(ROOT + "_STL_بس.zip", only_stl=True)
+    for folder, *_ in DESIGNS:                         # one STL-only zip per design (easy to send / download)
+        with zipfile.ZipFile(f"{folder}_STL.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for base, _, names in sorted(os.walk(os.path.join(ROOT, folder))):
+                for n in sorted(names):
+                    if n.endswith(".3mf"): continue
+                    full = os.path.join(base, n); z.write(full, full)
+        print(f"{folder}_STL.zip", round(os.path.getsize(f"{folder}_STL.zip") / 1e6, 1), "MB")
 
 if __name__ == "__main__":
     build()

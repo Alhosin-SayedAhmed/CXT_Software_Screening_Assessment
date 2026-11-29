@@ -32,6 +32,20 @@ SIZES = [30, 40, 60, 80, 100]
 DESIGNS = ["flower", "heart"]
 OVAL_K = 1.3                      # oval height = 1.3 x width
 G, RW, RT, PH = v2.FABRIC_GAP, v2.RIM_WIDTH, fs.RH, fs.PH
+# thickness profiles: "normal" (rim 7.2 mm total) and "thin" (rim 5.2 mm total, thinner petals / dome)
+PROFILES = {
+    "normal": dict(RT=3.6, PH=1.2, F_PLATE=0.9, F_RIM=1.2, PIN_DEPTH=2.4, SUFFIX="",
+                   DOME=(0.6, 3.4, 13.0, 2.0, 11.0), DECO=0.5),
+    "thin":   dict(RT=2.6, PH=0.9, F_PLATE=0.6, F_RIM=1.0, PIN_DEPTH=1.6, SUFFIX="_thin",
+                   DOME=(0.5, 2.3, 10.0, 1.4, 8.0), DECO=0.4),
+}
+PROFILE = PROFILES["normal"]
+def use_profile(name):
+    """Switch every thickness-related setting (also the pin depth used by the shared pins/holes)."""
+    global RT, PH, PROFILE
+    PROFILE = PROFILES[name]
+    RT, PH = PROFILE["RT"], PROFILE["PH"]
+    fs.PIN_DEPTH = PROFILE["PIN_DEPTH"]
 D_RIM = G + RW                    # rim outer offset from the ring's outer surface
 N = 720
 
@@ -128,15 +142,15 @@ def flower_half(shape, D):
     outline = Polygon(outline.exterior)
     out, ctr = star_outline(outline)
     Rtip = np.linalg.norm(out, axis=1).max()
-    F = fs.F_PLATE
+    F = PROFILE["F_PLATE"]
     plate = loft(out, [(0.0, 1.0)] + [(PH - F + dz, 1 - ins / Rtip) for dz, ins in fillet_pts(F)]).translate([ctr[0], ctr[1], 0])
-    body = plate + sweep(P, Nn, rim_profile(RT, fs.F_RIM))
+    body = plate + sweep(P, Nn, rim_profile(RT, PROFILE["F_RIM"]))
     hole_c = tuple(S[idx[0]])
     body = common_cuts(body, P, Nn, hole_c)
     # decoration
     hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.2, 24)
     plate_face = outline.buffer(-(F + 0.9)).difference(rim_out.buffer(0.9, 64)).difference(hole)
-    e = fs.F_RIM + 0.4
+    e = PROFILE["F_RIM"] + 0.4
     rim_face = base.buffer(D_RIM - e, 64).difference(offset(P, Nn, G + e))
     shapes_ = []
     for k, i in enumerate(idx):
@@ -180,7 +194,7 @@ def heart_half(shape, D):
     rim_out = base.buffer(D_RIM, 64)
     heart, rl = outer_heart_around(rim_out.buffer(HEART_MARGIN, 64))
     out, ctr = star_outline(heart)
-    hp.Z_EDGE, hp.Z_PEAK, hp.EDGE_W, hp.Z_RIMJOIN, hp.INNER_W = 0.6, 3.4, 13.0, 2.0, 11.0
+    hp.Z_EDGE, hp.Z_PEAK, hp.EDGE_W, hp.Z_RIMJOIN, hp.INNER_W = PROFILE["DOME"]
     hp.heightfield_solid.rim_poly = rim_out
     outer = loft(out, [(0.0, 1.0), (20.0, 1.0)]).translate([ctr[0], ctr[1], 0])
     body = (outer ^ hp.heightfield_solid(heart, False)) + sweep(P, Nn, rim_profile(RT, 1.2))
@@ -189,7 +203,7 @@ def heart_half(shape, D):
     clean = lambda g: unary_union([x for x in getattr(g, "geoms", [g]) if x.area > 1.0]).simplify(0.03)
     pf = clean(hp.rich_decoration(heart, None, hole, rl, rim_poly=rim_out))
     if not pf.is_empty:
-        body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ hp.heightfield_solid(heart, False, lift=0.5))
+        body = body + (Manifold.extrude(to_cs(pf), 20.0) ^ hp.heightfield_solid(heart, False, lift=PROFILE["DECO"]))
     body = common_cuts(body, P, Nn, hole_c)
     heart_half.footprint = heart
     return body
@@ -225,12 +239,15 @@ def build(design, shape, D, out):
     m = half(shape, D)
     assert m.status().name == "NoError" and len(m.decompose()) == 1, (design, shape, D, "not one solid")
     th = to_tm(m); assert th.is_watertight
-    rname = os.path.join(out, f"shp_ring_{shape}_{D}mm.stl")
+    rname = os.path.join(out, f"shp_ring_{shape}_{D}mm{PROFILE["SUFFIX"]}.stl")
     if not os.path.exists(rname):
         to_tm(ring(shape, D)).export(rname)
     tr = trimesh.load(rname, process=False)
-    tp = trimesh.load(os.path.join(out, "split_pins.stl"), process=False)
-    th.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm_half.stl"))
+    pname = os.path.join(out, f"split_pins{PROFILE["SUFFIX"]}.stl")
+    if not os.path.exists(pname):
+        to_tm(fs.pins()).export(pname)
+    tp = trimesh.load(pname, process=False)
+    th.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm{PROFILE["SUFFIX"]}_half.stl"))
     fp = half.footprint
     ring_fp = shapely.MultiPoint(np.asarray(tr.vertices)[:, :2]).convex_hull
     pins_fp = box(*tp.bounds[0][:2], *tp.bounds[1][:2])
@@ -241,15 +258,16 @@ def build(design, shape, D, out):
             mm = mesh.copy()
             if rot: mm.apply_transform(trimesh.transformations.rotation_matrix(math.radians(rot), [0, 0, 1]))
             sc.add_geometry(mm.apply_translation([x - 128, y - 128, 0]), node_name=name)
-        sc.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm_plate_{k}.3mf"))
+        sc.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm{PROFILE["SUFFIX"]}_plate_{k}.3mf"))
     e = th.bounds[1] - th.bounds[0]
-    return f"{design:6s} {shape:6s} {D:3d}mm  {e[0]:.0f} x {e[1]:.0f} mm  plates {len(plates)}"
+    return f"{design:6s} {shape:6s} {D:3d}mm {PROFILE['SUFFIX'] or 'normal':6s}  {e[0]:.0f} x {e[1]:.0f} mm  plates {len(plates)}"
 
 if __name__ == "__main__":
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stl"); os.makedirs(out, exist_ok=True)
     designs = [a[2:] for a in sys.argv[1:] if a.startswith("d:")] or DESIGNS      # e.g. d:flower
     shapes = [a[2:] for a in sys.argv[1:] if a.startswith("s:")] or SHAPES       # e.g. s:oval
     sizes = [int(a) for a in sys.argv[1:] if a.isdigit()] or SIZES
+    use_profile("thin" if "thin" in sys.argv[1:] else "normal")
     for design in designs:
         for shape in shapes:
             for D in sizes:
