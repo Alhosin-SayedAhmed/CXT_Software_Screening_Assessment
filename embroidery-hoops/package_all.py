@@ -55,7 +55,8 @@ SHAPES_AR = [("round", "1_فتحة_دايرية", "دايرية"), ("oval", "2_�
 
 def files_shape(design, shape, sfx=""):
     def f(D):
-        return [(f"stl/shp_{design}_{shape}_{D}mm{sfx}_half.stl", f"1_نص_الإطار_اطبعه_مرتين_{D}مم.stl"),
+        return [(f"stl/shp_{design}_{shape}_{D}mm{sfx}_all.stl", f"0_كل_الأجزاء_في_ملف_واحد_{D}مم.stl"),
+                (f"stl/shp_{design}_{shape}_{D}mm{sfx}_half.stl", f"1_نص_الإطار_اطبعه_مرتين_{D}مم.stl"),
                 (f"stl/shp_ring_{shape}_{D}mm{sfx}.stl", f"2_الحلقة_{D}مم.stl"),
                 (f"stl/split_pins{sfx}.stl", "3_المسامير_4_قطع.stl")]
     return f
@@ -78,6 +79,11 @@ def shape_variants(design, sfx=""):
 THIN_TXT = ("نسخة نحيفة: الحافة 5.2 مم بدل 7.2، وتخانة البتلات/النفخة أقل، والحلقة ارتفاعها 5.2 مم.\n"
             "الحلقة والمسامير بتوع النسخة النحيفة مختلفين عن العادية — استخدمهم مع بعض بس.\n"
             "المسامير النحيفة أقصر (2.8 مم) والخروم أقل عمق (1.6 مم).\n")
+
+ALLINONE_TXT = ("\nملف واحد فيه كل الأجزاء: في كل فولدر STL فيه 0_كل_الأجزاء_في_ملف_واحد = النصين + الحلقة + المسامير مترتبين.\n"
+                "  في Bambu Studio لما يسألك (Multi-part object) اختار No علشان يتفتحوا قطع منفصلة،\n"
+                "  أو كليك يمين ← Split ← To objects. لو القطع أكبر من بليتة واحدة دوس A (Arrange) وهتتوزع على أكتر من بليتة.\n"
+                "  باقي الملفات (1، 2، 3) نفس القطع كل واحدة لوحدها لو حابب.\n")
 
 OPENINGS_TXT = ("الفتحة اللي جوه (والحلقة) بأربع أشكال: دايرية، بيضاوي (أطول من عرضها)، مربعة (أركان مدوّرة)، قلب.\n"
                 "المقاسات: 30، 40، 60، 80، 100 مم = عرض فتحة القماش.\n"
@@ -109,7 +115,8 @@ DESIGNS = [
   "طارة وردة — نصين متطابقين — مزخرفة من الناحيتين (من غير دعامات)\n"
   "==============================================================\n"
   "اطبع نص الإطار مرتين (الناحية المستوية على البليتة والزخرفة لفوق) + الحلقة + ملف المسامير.\n"
-  + OPENINGS_TXT + "\n" + dims_table("flower") + PINS,
+  "الزخرفة: وردة كبيرة على كل بتلة + وردة صغيرة بين كل بتلتين + خط متموّج على الحافة.\n"
+  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("flower") + PINS,
   ["shapes_overview_60mm.png", "shapes_overview_30mm.png", "shapes_overview_100mm.png", "split_hoop_80mm.png"],
   shape_variants("flower"), SHAPE_SIZES),
  ("02_وردة_نصين_نحيفة",
@@ -117,16 +124,17 @@ DESIGNS = [
   "==============================================================\n"
   + THIN_TXT +
   "اطبع نص الإطار مرتين (الناحية المستوية على البليتة والزخرفة لفوق) + الحلقة + ملف المسامير.\n"
-  + OPENINGS_TXT + "\n" + dims_table("flower", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
+  "الزخرفة: وردة كبيرة على كل بتلة + وردة صغيرة بين كل بتلتين + خط متموّج على الحافة.\n"
+  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("flower", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
   ["thin_vs_regular_60mm.png", "shapes_overview_60mm.png"],
   shape_variants("flower", "_thin"), SHAPE_SIZES),
  ("03_قلب_نصين_مزخرف_من_الناحيتين",
   "طارة قلب مجسّم — نصين متطابقين — منفوخ ومزخرف بقلوب من الناحيتين (من غير دعامات)\n"
   "==============================================================\n"
   "اطبع نص القلب مرتين (الناحية المستوية على البليتة والنفخة لفوق) + الحلقة + ملف المسامير.\n"
-  "الزخرفة كلها قلوب: سلسلة قلوب صغيرة على حرف القلب + قلوب كبيرة وصغيرة جوه.\n"
+  "الزخرفة كلها قلوب: سلسلة قلوب على حرف القلب + سلسلة قلوب حوالين الفتحة + قلوب كبيرة وصغيرة بينهم.\n"
   "خرم التعليق في أعلى الحافة (فوق في النص)، والمسامير يمين وشمال وتحت.\n"
-  + OPENINGS_TXT + "\n" + dims_table("heart") + PINS,
+  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("heart") + PINS,
   ["shapes_overview_60mm.png", "heart_split_80mm.png", "heart_motif_map_80mm.png"],
   shape_variants("heart"), SHAPE_SIZES),
  ("04_قلب_نصين_نحيف",
@@ -134,7 +142,7 @@ DESIGNS = [
   "==============================================================\n"
   + THIN_TXT +
   "اطبع نص القلب مرتين (الناحية المستوية على البليتة والنفخة لفوق) + الحلقة + ملف المسامير.\n"
-  + OPENINGS_TXT + "\n" + dims_table("heart", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
+  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("heart", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
   ["thin_vs_regular_60mm.png", "shapes_overview_60mm.png"],
   shape_variants("heart", "_thin"), SHAPE_SIZES),
  ("05_وردة_حتة_واحدة",
@@ -230,6 +238,16 @@ def build():
                     if n.endswith(".3mf"): continue
                     full = os.path.join(base, n); z.write(full, full)
         print(f"{folder}_STL.zip", round(os.path.getsize(f"{folder}_STL.zip") / 1e6, 1), "MB")
+        # compact zip: only the single all-parts STL of every shape / size (+ the readme)
+        if os.path.isdir(os.path.join(ROOT, folder)) and any("0_كل_الأجزاء" in n for _, _, ns in os.walk(os.path.join(ROOT, folder)) for n in ns):
+            zn = f"{folder}_ملف_واحد_لكل_طارة.zip"
+            with zipfile.ZipFile(zn, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+                for base, _, names in sorted(os.walk(os.path.join(ROOT, folder))):
+                    for n in sorted(names):
+                        if n.startswith("0_كل_الأجزاء") or n == "اقرأني.txt":
+                            full = os.path.join(base, n)
+                            z.write(full, full.replace(os.sep + "STL" + os.sep, os.sep))
+            print(zn, round(os.path.getsize(zn) / 1e6, 1), "MB")
 
 if __name__ == "__main__":
     build()

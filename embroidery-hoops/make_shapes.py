@@ -48,6 +48,7 @@ def use_profile(name):
     fs.PIN_DEPTH = PROFILE["PIN_DEPTH"]
 D_RIM = G + RW                    # rim outer offset from the ring's outer surface
 N = 720
+PETAL_K = 0.60                    # petal size: petals overlap so a small flower fits in every gap
 
 # ---------------------------------------------------------------- opening curve (= ring outer surface)
 def opening(shape, D):
@@ -135,7 +136,7 @@ def flower_half(shape, D):
     SN = normals(S)
     n_p = 12
     idx = (np.arange(n_p) * len(S) / n_p).astype(int)
-    rp = fs.PETAL_K * 0.989 * Ls / n_p
+    rp = PETAL_K * 0.989 * Ls / n_p
     outline = unary_union([sc_poly] + [Point(*S[i]).buffer(rp, 64) for i in idx])
     if outline.geom_type != "Polygon":                     # drop tiny slivers, keep the flower
         outline = max(outline.geoms, key=lambda g: g.area)
@@ -157,7 +158,13 @@ def flower_half(shape, D):
         a = math.atan2(SN[i, 1], SN[i, 0])
         if k: shapes_.append(mini_flower(*(S[i] + 0.30 * rp * SN[i]), 1.05 * rp, a))
         j = (i + len(S) // (2 * n_p)) % len(S)
-        shapes_.append(leaf_pair(*(S[j] - SN[j] * (fs.PETAL_OFF - 1.6)), 0.75 * rp, math.atan2(SN[j, 1], SN[j, 0])))
+        # small flower in every gap between two petals (more flowers, also on small frames):
+        # the overlapping petals leave a band from the rim (inside) to the petal crossing (outside)
+        ov = math.sqrt(max(rp ** 2 - (Ls / n_p / 2) ** 2, 0.0))      # how far the petal crossing sits outside S
+        lo, hi = -(fs.PETAL_OFF - 0.9), ov - (F + 0.9)
+        if hi - lo > 3.0:
+            sz = min(0.62 * rp, 0.92 * (hi - lo) / 1.14)
+            shapes_.append(mini_flower(*(S[j] + SN[j] * (lo + hi) / 2), sz, math.atan2(SN[j, 1], SN[j, 0]) + math.pi / 5))
     clean = lambda g: unary_union([x for x in getattr(g, "geoms", [g]) if x.area > 1.0]).simplify(0.03)
     pf = clean(unary_union(shapes_).intersection(plate_face))
     n_w = max(10, int(round(L / 12.0)))
@@ -259,6 +266,15 @@ def build(design, shape, D, out):
             if rot: mm.apply_transform(trimesh.transformations.rotation_matrix(math.radians(rot), [0, 0, 1]))
             sc.add_geometry(mm.apply_translation([x - 128, y - 128, 0]), node_name=name)
         sc.export(os.path.join(out, f"shp_{design}_{shape}_{D}mm{PROFILE["SUFFIX"]}_plate_{k}.3mf"))
+    # ONE STL with every part (both halves, ring, pins) laid out like the plates; extra plates sit next
+    # to the first one (in Bambu Studio: Split to objects, then Arrange)
+    allparts = []
+    for k, items in enumerate(plates):
+        for name, mesh, x, y, rot in items:
+            mm = mesh.copy()
+            if rot: mm.apply_transform(trimesh.transformations.rotation_matrix(math.radians(rot), [0, 0, 1]))
+            allparts.append(mm.apply_translation([x - 128 + k * 262, y - 128, 0]))
+    trimesh.util.concatenate(allparts).export(os.path.join(out, f"shp_{design}_{shape}_{D}mm{PROFILE["SUFFIX"]}_all.stl"))
     e = th.bounds[1] - th.bounds[0]
     return f"{design:6s} {shape:6s} {D:3d}mm {PROFILE['SUFFIX'] or 'normal':6s}  {e[0]:.0f} x {e[1]:.0f} mm  plates {len(plates)}"
 

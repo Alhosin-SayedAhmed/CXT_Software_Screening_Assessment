@@ -55,31 +55,38 @@ def heart_motif(cx, cy, size, ang):
     return stranslate(m, cx, cy).simplify(0.03)
 
 def rich_decoration(heart, Ro, hole, rl, edge_in=1.2, rim_poly=None):
-    """All-hearts decoration: a chain of small linked hearts running round the edge (one continuous
-    raised band), then hearts of many sizes filling the free space (mirror-symmetric)."""
+    """All-hearts decoration: a chain of linked hearts round the outer edge, a second chain round the
+    opening, and hearts of many sizes filling the space between (mirror-symmetric). Smaller hearts on
+    small frames so there are always plenty of them."""
     from shapely.geometry.polygon import orient
     from make_heart_hoops import resample
     from make_heart_round import flower_fill
     rimb = (lambda d: rim_poly.buffer(d, 64)) if rim_poly is not None else (lambda d: Point(0, 0).buffer(Ro + d, 256))
     allowed = heart.buffer(-edge_in).difference(rimb(0.8)).difference(hole)
-    parts = []
-    # 1) chain of linked hearts along the edge, each pointing along the path (tip touches the next one)
-    path = orient(heart.buffer(-(edge_in + 2.0), 64), 1.0)
-    P, L = resample(path.exterior.coords, 4000)
-    s_chain = 3.0                                   # heart size -> ~3.5 mm wide
-    h_len = 1.15 * s_chain                          # heart length along the path
-    n = max(20, int(round(L / (0.92 * h_len))))
-    idx = (np.arange(n) * len(P) / n).astype(int)
-    for i0 in idx:
-        a, b = P[(i0 - 2) % len(P)], P[(i0 + 2) % len(P)]
-        tang = math.atan2(b[1] - a[1], b[0] - a[0])
-        parts.append(heart_motif(P[i0, 0], P[i0, 1], s_chain, tang + math.pi))   # tip points along the path
-    # 2) hearts of many sizes inside the chain
-    free = heart.buffer(-(edge_in + 4.4), 64).difference(rimb(2.0)).difference(hole.buffer(0.6))
-    motifs = flower_fill(free.buffer(-0.3), min_r=2.0, max_size=0.40 * rl, gap=1.0)
+    s_chain = float(np.clip(0.07 * rl, 2.2, 3.0))   # chain heart size (smaller on small frames)
+
+    def chain(poly, size, gap_k=0.92):
+        path = orient(poly, 1.0)
+        geoms = getattr(path, "geoms", [path])
+        out = []
+        for gpoly in geoms:
+            P, L = resample(gpoly.exterior.coords, 4000)
+            n = max(12, int(round(L / (gap_k * 1.15 * size))))
+            for i0 in (np.arange(n) * len(P) / n).astype(int):
+                a, b = P[(i0 - 2) % len(P)], P[(i0 + 2) % len(P)]
+                out.append(heart_motif(P[i0, 0], P[i0, 1], size, math.atan2(b[1] - a[1], b[0] - a[0]) + math.pi))
+        return out
+
+    parts = chain(heart.buffer(-(edge_in + 2.0), 64), s_chain)                 # 1) along the outer edge
+    s_in = 0.85 * s_chain
+    parts += chain(rimb(1.4 + 0.6 * s_in), s_in)                               # 2) round the opening
+    # 3) hearts of many sizes in between
+    free = heart.buffer(-(edge_in + 2.0 + 0.75 * s_chain + 1.0), 64).difference(rimb(1.4 + 1.2 * s_in + 1.0)) \
+                .difference(hole.buffer(0.6))
+    motifs = flower_fill(free.buffer(-0.2), min_r=1.5, max_size=0.40 * rl, gap=0.8) if not free.is_empty else []
     parts += [heart_motif(x, y, sz, a) for x, y, sz, a in motifs]
     deco = unary_union(parts).intersection(allowed)
-    deco = unary_union([g for g in getattr(deco, "geoms", [deco]) if g.area > 0.8]).simplify(0.03)
+    deco = unary_union([g for g in getattr(deco, "geoms", [deco]) if g.area > 0.6]).simplify(0.03)
     rich_decoration.motifs = motifs
     return deco
 
