@@ -54,7 +54,62 @@ def heart_motif(cx, cy, size, ang):
     m = srotate(m, math.degrees(ang) - 90.0, origin=(0, 0))
     return stranslate(m, cx, cy).simplify(0.03)
 
+DECO_STYLE = "big"   # "big": bigger hearts, outline hearts with a heart inside, edge hearts point inward
+                     # "chain": the earlier small linked-heart chains
+
+def heart_outline(cx, cy, size, ang, w):
+    """Heart drawn as a band of width w (an open heart)."""
+    m = heart_motif(cx, cy, size, ang)
+    return m.difference(m.buffer(-w, 16))
+
+def big_decoration(heart, Ro, hole, rl, edge_in=1.2, rim_poly=None):
+    """Bigger hearts: a ring of hearts round the outer edge pointing to the middle (open and solid in turn),
+    then large hearts filling the space - the big ones open with a small solid heart inside. Mirror-symmetric."""
+    from shapely.geometry.polygon import orient
+    from make_heart_hoops import resample
+    from make_heart_round import flower_fill
+    rimb = (lambda d: rim_poly.buffer(d, 64)) if rim_poly is not None else (lambda d: Point(0, 0).buffer(Ro + d, 256))
+    allowed = heart.buffer(-edge_in).difference(rimb(0.8)).difference(hole)
+    s = float(np.clip(0.16 * rl, 4.0, 8.0))          # edge-heart size (old chain: 2.2 - 3.0)
+    W = 0.9 if s < 5 else 1.1                       # line width of the open hearts (>= 2 nozzle widths)
+    def fits(g): return g.difference(allowed).area < 0.03 * g.area
+
+    parts = []
+    path = orient(heart.buffer(-(edge_in + 0.62 * s + 0.2), 64), 1.0)
+    path = max(getattr(path, "geoms", [path]), key=lambda g: g.area)
+    P, L = resample(path.exterior.coords, 4000)
+    n = int(round(L / (1.45 * 1.15 * s))); n += n % 2  # even -> exactly mirror-symmetric
+    for k in range(n):
+        i0 = int(round(k * len(P) / n)) % len(P)
+        a_, b_ = P[(i0 - 3) % len(P)], P[(i0 + 3) % len(P)]
+        ang = math.atan2(-(b_[0] - a_[0]), b_[1] - a_[1])   # outward normal -> heart tip points inward
+        for sk in (s, 0.8 * s, 0.65 * s):                 # largest heart that fits here
+            if sk < 3.2: break
+            if fits(heart_motif(P[i0, 0], P[i0, 1], sk, ang)):
+                parts.append(heart_outline(P[i0, 0], P[i0, 1], sk, ang, W) if k % 2 == 0 and sk >= 4.0
+                             else heart_motif(P[i0, 0], P[i0, 1], 0.85 * sk, ang))
+                break
+    free = heart.buffer(-(edge_in + 1.24 * s + 1.0), 64).difference(rimb(1.4)).difference(hole.buffer(0.8))
+    motifs = flower_fill(free.buffer(-0.2), min_r=2.3, max_size=0.62 * rl, gap=1.2) if not free.is_empty else []
+    for x, y, sz, a in motifs:
+        if sz >= 5.2:
+            parts.append(heart_outline(x, y, sz, a, W))
+            if sz >= 7.5: parts.append(heart_motif(x, y, 0.42 * sz, a))
+        else:
+            parts.append(heart_motif(x, y, sz, a))
+    deco = unary_union(parts).intersection(allowed)
+    deco = unary_union([g for g in getattr(deco, "geoms", [deco]) if g.area > 0.6]).simplify(0.03)
+    big_decoration.motifs = motifs
+    return deco
+
 def rich_decoration(heart, Ro, hole, rl, edge_in=1.2, rim_poly=None):
+    if DECO_STYLE == "big":
+        d = big_decoration(heart, Ro, hole, rl, edge_in, rim_poly)
+        rich_decoration.motifs = big_decoration.motifs
+        return d
+    return chain_decoration(heart, Ro, hole, rl, edge_in, rim_poly)
+
+def chain_decoration(heart, Ro, hole, rl, edge_in=1.2, rim_poly=None):
     """All-hearts decoration: a chain of linked hearts round the outer edge, a second chain round the
     opening, and hearts of many sizes filling the space between (mirror-symmetric). Smaller hearts on
     small frames so there are always plenty of them."""
@@ -87,7 +142,7 @@ def rich_decoration(heart, Ro, hole, rl, edge_in=1.2, rim_poly=None):
     parts += [heart_motif(x, y, sz, a) for x, y, sz, a in motifs]
     deco = unary_union(parts).intersection(allowed)
     deco = unary_union([g for g in getattr(deco, "geoms", [deco]) if g.area > 0.6]).simplify(0.03)
-    rich_decoration.motifs = motifs
+    chain_decoration.motifs = rich_decoration.motifs = motifs
     return deco
 
 def height(t, ripples, u=None):
