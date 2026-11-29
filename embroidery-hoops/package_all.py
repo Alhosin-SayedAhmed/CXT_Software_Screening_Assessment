@@ -58,7 +58,7 @@ def files_shape(design, shape, sfx=""):
         return [(f"stl/shp_{design}_{shape}_{D}mm{sfx}_all.stl", f"0_كل_الأجزاء_في_ملف_واحد_{D}مم.stl"),
                 (f"stl/shp_{design}_{shape}_{D}mm{sfx}_half.stl", f"1_نص_الإطار_اطبعه_مرتين_{D}مم.stl"),
                 (f"stl/shp_ring_{shape}_{D}mm{sfx}.stl", f"2_الحلقة_{D}مم.stl"),
-                (f"stl/split_pins{sfx}.stl", "3_المسامير_4_قطع.stl")]
+                (f"stl/split_pins{sfx}{'_small' if D <= 40 else ''}.stl", "3_المسامير_4_قطع.stl")]
     return f
 
 def dims_table(design, sfx=""):
@@ -84,6 +84,9 @@ ALLINONE_TXT = ("\nملف واحد فيه كل الأجزاء: في كل فول�
                 "  في Bambu Studio لما يسألك (Multi-part object) اختار No علشان يتفتحوا قطع منفصلة،\n"
                 "  أو كليك يمين ← Split ← To objects. لو القطع أكبر من بليتة واحدة دوس A (Arrange) وهتتوزع على أكتر من بليتة.\n"
                 "  باقي الملفات (1، 2، 3) نفس القطع كل واحدة لوحدها لو حابب.\n")
+
+SMALL_TXT = ("\nمقاس 30 و40 (نسخة مصغّرة): الحلقة أرفع (2.2 مم)، الحافة أضيق، البتلات/حرف القلب أقرب للفتحة،\n"
+             "والمسامير أصغر (1.8 مم في خرم 1.9 مم) وخرم التعليق 2.6 مم — ملف المسامير في فولدرات 30 و40 مختلف عن 60/80/100.\n")
 
 OPENINGS_TXT = ("الفتحة اللي جوه (والحلقة) بأربع أشكال: دايرية، بيضاوي (أطول من عرضها)، مربعة (أركان مدوّرة)، قلب.\n"
                 "المقاسات: 30، 40، 60، 80، 100 مم = عرض فتحة القماش.\n"
@@ -116,7 +119,7 @@ DESIGNS = [
   "==============================================================\n"
   "اطبع نص الإطار مرتين (الناحية المستوية على البليتة والزخرفة لفوق) + الحلقة + ملف المسامير.\n"
   "الزخرفة: وردة كبيرة على كل بتلة + وردة صغيرة بين كل بتلتين + خط متموّج على الحافة.\n"
-  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("flower") + PINS,
+  + OPENINGS_TXT + SMALL_TXT + ALLINONE_TXT + "\n" + dims_table("flower") + PINS,
   ["shapes_overview_60mm.png", "shapes_overview_30mm.png", "shapes_overview_100mm.png", "split_hoop_80mm.png"],
   shape_variants("flower"), SHAPE_SIZES),
  ("02_وردة_نصين_نحيفة",
@@ -125,7 +128,7 @@ DESIGNS = [
   + THIN_TXT +
   "اطبع نص الإطار مرتين (الناحية المستوية على البليتة والزخرفة لفوق) + الحلقة + ملف المسامير.\n"
   "الزخرفة: وردة كبيرة على كل بتلة + وردة صغيرة بين كل بتلتين + خط متموّج على الحافة.\n"
-  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("flower", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
+  + OPENINGS_TXT + SMALL_TXT + ALLINONE_TXT + "\n" + dims_table("flower", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
   ["thin_vs_regular_60mm.png", "shapes_overview_60mm.png"],
   shape_variants("flower", "_thin"), SHAPE_SIZES),
  ("03_قلب_نصين_مزخرف_من_الناحيتين",
@@ -134,7 +137,7 @@ DESIGNS = [
   "اطبع نص القلب مرتين (الناحية المستوية على البليتة والنفخة لفوق) + الحلقة + ملف المسامير.\n"
   "الزخرفة كلها قلوب: سلسلة قلوب على حرف القلب + سلسلة قلوب حوالين الفتحة + قلوب كبيرة وصغيرة بينهم.\n"
   "خرم التعليق في أعلى الحافة (فوق في النص)، والمسامير يمين وشمال وتحت.\n"
-  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("heart") + PINS,
+  + OPENINGS_TXT + SMALL_TXT + ALLINONE_TXT + "\n" + dims_table("heart") + PINS,
   ["shapes_overview_60mm.png", "heart_split_80mm.png", "heart_motif_map_80mm.png"],
   shape_variants("heart"), SHAPE_SIZES),
  ("04_قلب_نصين_نحيف",
@@ -142,7 +145,7 @@ DESIGNS = [
   "==============================================================\n"
   + THIN_TXT +
   "اطبع نص القلب مرتين (الناحية المستوية على البليتة والنفخة لفوق) + الحلقة + ملف المسامير.\n"
-  + OPENINGS_TXT + ALLINONE_TXT + "\n" + dims_table("heart", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
+  + OPENINGS_TXT + SMALL_TXT + ALLINONE_TXT + "\n" + dims_table("heart", "_thin") + PINS.replace("الخرم 2.6 مم — مزنوق.", "الخرم 2.6 مم — مزنوق (عمقه 1.6 مم).") ,
   ["thin_vs_regular_60mm.png", "shapes_overview_60mm.png"],
   shape_variants("heart", "_thin"), SHAPE_SIZES),
  ("05_وردة_حتة_واحدة",

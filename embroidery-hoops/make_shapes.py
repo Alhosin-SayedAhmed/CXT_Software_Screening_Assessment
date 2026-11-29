@@ -47,12 +47,31 @@ def use_profile(name):
     RT, PH = PROFILE["RT"], PROFILE["PH"]
     fs.PIN_DEPTH = PROFILE["PIN_DEPTH"]
 D_RIM = G + RW                    # rim outer offset from the ring's outer surface
+SIZE_SETS = {
+    "regular": dict(RING_WALL=3.5, RW=5.0, PETAL_OFF=3.5, N_PETALS=12, PETAL_K=0.60, HEART_MARGIN=3.0,
+                    HANG_D=4.0, PIN_D=2.5, PIN_HOLE=2.6, PIN_OFF=0.0, TAG="", FLOWER_K=1.05, FLOWER_OUT=0.30, FIT=False, EDGE_M=0.9, RIM_M=0.9),
+    # 30 / 40 mm: thinner ring wall, narrower rim, petals tight to the rim, 14 small petals,
+    # narrow heart border, smaller pins (1.8 mm) and hanging hole -> about a quarter smaller outside
+    "compact": dict(RING_WALL=2.2, RW=4.2, PETAL_OFF=0.6, N_PETALS=14, PETAL_K=0.55, HEART_MARGIN=1.5,
+                    HANG_D=2.6, PIN_D=1.8, PIN_HOLE=1.9, PIN_OFF=0.4, TAG="_small", FLOWER_K=0.82, FLOWER_OUT=0.10, FIT=True, EDGE_M=0.3, RIM_M=0.4),
+}
+SIZESET = SIZE_SETS["regular"]
+def use_size(D):
+    """Apply the size set for opening size D (compact for 30/40 mm)."""
+    global SIZESET, RW, D_RIM, PETAL_K, HEART_MARGIN
+    SIZESET = SIZE_SETS["compact" if D <= 40 else "regular"]
+    RW = SIZESET["RW"]; D_RIM = G + RW
+    PETAL_K = SIZESET["PETAL_K"]; HEART_MARGIN = SIZESET["HEART_MARGIN"]
+    fs.PIN_D, fs.PIN_HOLE = SIZESET["PIN_D"], SIZESET["PIN_HOLE"]
+def pin_offset():
+    return G + RW / 2 + SIZESET["PIN_OFF"]             # pin centre line inside the rim (clear of the groove)
 N = 720
 PETAL_K = 0.60                    # petal size: petals overlap so a small flower fits in every gap
 
 # ---------------------------------------------------------------- opening curve (= ring outer surface)
 def opening(shape, D):
-    W = D + 2 * v2.RING_WALL
+    use_size(D)
+    W = D + 2 * SIZESET["RING_WALL"]
     if shape == "heart":
         base, P, Nn, L = heart_curve(W, None, 6.5, 5.0)       # dip rounding > rim offset, tip > ring wall
         P = symmetric(P)
@@ -95,17 +114,18 @@ def ring(shape, D):
     base, P, Nn, L = opening(shape, D)
     c, H, b = v2.RING_CHAMF, 2 * RT, v2.BEAD
     m = H / 2
-    prof = [(-v2.RING_WALL, 0), (-c, 0), (0, c), (0, m - 2 * b), (b, m - b), (b, m + b), (0, m + 2 * b),
-            (0, H - c), (-c, H), (-v2.RING_WALL, H)]
+    w = SIZESET["RING_WALL"]
+    prof = [(-w, 0), (-c, 0), (0, c), (0, m - 2 * b), (b, m - b), (b, m + b), (0, m + 2 * b),
+            (0, H - c), (-c, H), (-w, H)]
     return sweep(P, Nn, prof)
 
 def common_cuts(body, P, Nn, hole_c):
     """bore, hanging hole, half of the snap groove at the mating face, 3 recessed pin holes."""
     body = body - Manifold.extrude(to_cs(offset(P, Nn, G)), 40).translate([0, 0, -1])
-    body = body - Manifold.cylinder(40, v2.HANG_HOLE_D / 2, v2.HANG_HOLE_D / 2, 32).translate([hole_c[0], hole_c[1], -1])
+    body = body - Manifold.cylinder(40, SIZESET["HANG_D"] / 2, SIZESET["HANG_D"] / 2, 32).translate([hole_c[0], hole_c[1], -1])
     Gr = v2.GROOVE
     body = body - sweep(P, Nn, [(G - 0.2, -Gr - 0.5), (G + Gr, -0.3), (G + Gr, 0.3), (G - 0.2, Gr + 0.5)])
-    mid = P + (G + RW / 2) * Nn                       # pins on the rim centre line at 1/6, 1/2, 5/6 (symmetric)
+    mid = P + pin_offset() * Nn                       # pins on the rim centre line at 1/6, 1/2, 5/6 (symmetric)
     for frac in (1 / 6, 1 / 2, 5 / 6):
         x, y = mid[int(round(frac * len(mid))) % len(mid)]
         body = body - Manifold.cylinder(fs.PIN_DEPTH + 1, fs.PIN_HOLE / 2, fs.PIN_HOLE / 2, 32).translate([x, y, -1])
@@ -113,7 +133,7 @@ def common_cuts(body, P, Nn, hole_c):
 
 def pin_positions(shape, D):
     base, P, Nn, L = opening(shape, D)
-    mid = P + (G + RW / 2) * Nn
+    mid = P + pin_offset() * Nn
     return [tuple(mid[int(round(f * len(mid))) % len(mid)]) for f in (1 / 6, 1 / 2, 5 / 6)]
 
 def star_outline(poly):
@@ -129,12 +149,12 @@ def star_outline(poly):
 def flower_half(shape, D):
     base, P, Nn, L = opening(shape, D)
     rim_out = base.buffer(D_RIM, 64)
-    d_sc = D_RIM + fs.PETAL_OFF
+    d_sc = D_RIM + SIZESET["PETAL_OFF"]
     sc_poly = orient(base.buffer(d_sc, 64), 1.0)
     S, Ls = resample(sc_poly.exterior.coords, 2400)
     S = symmetric(S)
     SN = normals(S)
-    n_p = 12
+    n_p = SIZESET["N_PETALS"]
     idx = (np.arange(n_p) * len(S) / n_p).astype(int)
     rp = PETAL_K * 0.989 * Ls / n_p
     outline = unary_union([sc_poly] + [Point(*S[i]).buffer(rp, 64) for i in idx])
@@ -149,19 +169,25 @@ def flower_half(shape, D):
     hole_c = tuple(S[idx[0]])
     body = common_cuts(body, P, Nn, hole_c)
     # decoration
-    hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.2, 24)
-    plate_face = outline.buffer(-(F + 0.9)).difference(rim_out.buffer(0.9, 64)).difference(hole)
+    hole = Point(*hole_c).buffer(SIZESET["HANG_D"] / 2 + 1.2, 24)
+    plate_face = outline.buffer(-(F + SIZESET["EDGE_M"])).difference(rim_out.buffer(SIZESET["RIM_M"], 64)).difference(hole)
     e = PROFILE["F_RIM"] + 0.4
     rim_face = base.buffer(D_RIM - e, 64).difference(offset(P, Nn, G + e))
     shapes_ = []
     for k, i in enumerate(idx):
         a = math.atan2(SN[i, 1], SN[i, 0])
-        if k: shapes_.append(mini_flower(*(S[i] + 0.30 * rp * SN[i]), 1.05 * rp, a))
+        if k:
+            if SIZESET["FIT"]:     # small frames: flower sized and centred in the free band of the petal
+                lo = SIZESET["RIM_M"] - SIZESET["PETAL_OFF"]; hi = rp - (F + SIZESET["EDGE_M"])
+                fsz = min(SIZESET["FLOWER_K"] * rp, 0.96 * (hi - lo) / 1.14)
+                shapes_.append(mini_flower(*(S[i] + (lo + hi) / 2 * SN[i]), fsz, a))
+            else:
+                shapes_.append(mini_flower(*(S[i] + SIZESET["FLOWER_OUT"] * rp * SN[i]), SIZESET["FLOWER_K"] * rp, a))
         j = (i + len(S) // (2 * n_p)) % len(S)
         # small flower in every gap between two petals (more flowers, also on small frames):
         # the overlapping petals leave a band from the rim (inside) to the petal crossing (outside)
         ov = math.sqrt(max(rp ** 2 - (Ls / n_p / 2) ** 2, 0.0))      # how far the petal crossing sits outside S
-        lo, hi = -(fs.PETAL_OFF - 0.9), ov - (F + 0.9)
+        lo, hi = -(SIZESET["PETAL_OFF"] - SIZESET["RIM_M"]), ov - (F + SIZESET["EDGE_M"])
         if hi - lo > 3.0:
             sz = min(0.62 * rp, 0.92 * (hi - lo) / 1.14)
             shapes_.append(mini_flower(*(S[j] + SN[j] * (lo + hi) / 2), sz, math.atan2(SN[j, 1], SN[j, 0]) + math.pi / 5))
@@ -205,8 +231,9 @@ def heart_half(shape, D):
     hp.heightfield_solid.rim_poly = rim_out
     outer = loft(out, [(0.0, 1.0), (20.0, 1.0)]).translate([ctr[0], ctr[1], 0])
     body = (outer ^ hp.heightfield_solid(heart, False)) + sweep(P, Nn, rim_profile(RT, 1.2))
-    hole_c = tuple(P[0] + (G + RW / 2 + 1.5) * Nn[0])          # top of the rim, half into the plate
-    hole = Point(*hole_c).buffer(v2.HANG_HOLE_D / 2 + 1.4, 24)
+    off = (G + D_RIM + HEART_MARGIN) / 2 if SIZESET is SIZE_SETS["compact"] else G + RW / 2 + 1.5
+    hole_c = tuple(P[0] + off * Nn[0])                 # top of the rim (compact: centred between bore and heart edge)
+    hole = Point(*hole_c).buffer(SIZESET["HANG_D"] / 2 + 1.4, 24)
     clean = lambda g: unary_union([x for x in getattr(g, "geoms", [g]) if x.area > 1.0]).simplify(0.03)
     pf = clean(hp.rich_decoration(heart, None, hole, rl, rim_poly=rim_out))
     if not pf.is_empty:
@@ -250,7 +277,7 @@ def build(design, shape, D, out):
     if not os.path.exists(rname):
         to_tm(ring(shape, D)).export(rname)
     tr = trimesh.load(rname, process=False)
-    pname = os.path.join(out, f"split_pins{PROFILE["SUFFIX"]}.stl")
+    pname = os.path.join(out, f"split_pins{PROFILE["SUFFIX"]}{SIZESET["TAG"]}.stl")
     if not os.path.exists(pname):
         to_tm(fs.pins()).export(pname)
     tp = trimesh.load(pname, process=False)
