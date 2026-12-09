@@ -33,6 +33,7 @@
     home: [['path', { d: 'M3.5 11L12 3.8l8.5 7.2V20a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z' }], ['path', { d: 'M9 14.5l2.2 2.2 4-4.2' }]],
     check: [['path', { d: 'M5.5 12.5l4.5 4.5 8.5-9.5', 'stroke-width': 2.6 }]],
     dot: [['circle', { cx: 12, cy: 12, r: 4 }]],
+    x: [['circle', { cx: 12, cy: 12, r: 8.5 }], ['path', { d: 'M9 9l6 6M15 9l-6 6', 'stroke-width': 2.4 }]],
   };
 
   function icon(name) {
@@ -71,7 +72,8 @@
     const total = STAGES.length;
     const idx = Math.max(0, STAGES.findIndex((s) => s.key === o.stage));
     const cur = STAGES[idx];
-    const isLast = idx === total - 1;
+    const cancelled = !!o.cancelled_at;
+    const isLast = !cancelled && idx === total - 1;
     const whenByStage = {};
     for (const h of o.history || []) whenByStage[h.stage] = h.changed_at;
 
@@ -81,14 +83,17 @@
 
     // البطاقة العلوية
     $('rNumber').textContent = '#' + o.order_number;
-    $('rStage').textContent = cur ? cur.label : o.stage;
-    $('rStep').textContent = isLast ? 'خلصت كل المراحل 🎉' : `المرحلة ${arNum(idx + 1)} من ${arNum(total)}`;
+    result.classList.toggle('cancelled', cancelled);
+    $('rStage').textContent = cancelled ? 'تم إلغاء الطلب' : cur ? cur.label : o.stage;
+    $('rStep').textContent = cancelled
+      ? 'اتلغى يوم ' + fmt(o.cancelled_at)
+      : isLast ? 'خلصت كل المراحل 🎉' : `المرحلة ${arNum(idx + 1)} من ${arNum(total)}`;
     $('rProduct').textContent = o.product ? 'المنتج: ' + o.product : '';
     $('rUpdated').textContent = 'آخر تحديث: ' + fmt(o.updated_at) + ' · الصفحة بتتحدّث لوحدها';
 
     const iconBox = $('rIcon');
-    iconBox.className = 'hero-icon anim-' + iconOf(cur);
-    iconBox.replaceChildren(icon(iconOf(cur)));
+    iconBox.className = cancelled ? 'hero-icon anim-x' : 'hero-icon anim-' + iconOf(cur);
+    iconBox.replaceChildren(icon(cancelled ? 'x' : iconOf(cur)));
 
     const ring = $('rRing');
     ring.style.transition = 'none';
@@ -111,10 +116,11 @@
     const list = $('rTimeline');
     list.replaceChildren();
     STAGES.forEach((s, i) => {
-      const state = i < idx || (isLast && i === idx) ? 'done' : i === idx ? 'current' : 'pending';
+      // الطلب الملغي: المراحل اللي خلصت تفضل ✓، والباقي باهت ومفيش "دلوقتي"
+      const state = i < idx || (isLast && i === idx) ? 'done' : i === idx && !cancelled ? 'current' : 'pending';
       const li = el('li', 'step ' + state);
       li.style.setProperty('--i', i);
-      if (i === idx) li.setAttribute('aria-current', 'step');
+      if (i === idx && !cancelled) li.setAttribute('aria-current', 'step');
 
       const node = el('span', 'node' + (state === 'current' ? ' anim-' + iconOf(s) : ''));
       node.append(icon(state === 'done' ? 'check' : iconOf(s)));
@@ -123,10 +129,10 @@
 
       const body = el('div', 'step-body');
       const title = el('div', 'step-title', s.label);
-      if (i === idx && !isLast) title.append(el('span', 'now-tag', 'دلوقتي'));
+      if (i === idx && !isLast && !cancelled) title.append(el('span', 'now-tag', 'دلوقتي'));
       body.append(title);
       if (s.description) body.append(el('div', 'step-desc', s.description));
-      if (i <= idx && whenByStage[s.key]) body.append(el('div', 'step-time', fmt(whenByStage[s.key])));
+      if ((i < idx || (i === idx && !cancelled)) && whenByStage[s.key]) body.append(el('div', 'step-time', fmt(whenByStage[s.key])));
 
       li.append(node, line, body);
       list.append(li);
@@ -139,7 +145,7 @@
     result.classList.remove('hidden');
 
     // تعبئة الدايرة بعد ما الكارت يظهر
-    const pct = total ? (idx + 1) / total : 1;
+    const pct = cancelled || !total ? 1 : (idx + 1) / total;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       ring.style.transition = '';
       ring.style.strokeDashoffset = String(276.46 * (1 - pct));

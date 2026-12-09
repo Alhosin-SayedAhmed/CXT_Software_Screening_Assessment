@@ -52,6 +52,8 @@ create index if not exists orders_updated_at_idx on public.orders (updated_at de
 -- طلبات EasyOrders: رقم الطلب عندهم، ومصدر الطلب (manual = إضافة يدوية، easyorders = أوتوماتيك)
 alter table public.orders add column if not exists easyorders_id text unique;
 alter table public.orders add column if not exists source text not null default 'manual';
+-- لو الطلب اتلغى: وقت الإلغاء. فاضي = الطلب شغال عادي.
+alter table public.orders add column if not exists cancelled_at timestamptz;
 
 -- ---------- الأدمن ----------
 -- مين مسموح له يدخل لوحة التحكم. ضيف نفسك بالسطر اللي في آخر الملف.
@@ -103,6 +105,7 @@ returns json language sql stable security definer set search_path = '' as $$
     'product',      o.product,
     'note',         o.note,
     'stage',        o.stage,
+    'cancelled_at', o.cancelled_at,
     'updated_at',   o.updated_at,
     'history', coalesce((
       select json_agg(json_build_object('stage', h.stage, 'changed_at', h.changed_at) order by h.id)
@@ -125,24 +128,31 @@ returns setof public.orders language sql stable set search_path = '' as $$
          or o.customer_name ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
          or o.phone         ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
          or o.easyorders_id ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%')
-    and (coalesce(p_stage, '') = '' or o.stage = p_stage)
+    -- p_stage: فاضي = الكل، 'cancelled' = الملغي بس، غير كده = المرحلة دي من غير الملغي
+    and (case when coalesce(p_stage, '') = '' then true
+              when p_stage = 'cancelled' then o.cancelled_at is not null
+              else o.stage = p_stage and o.cancelled_at is null end)
   order by o.updated_at desc, o.id desc
   limit 500;
 $$;
 
 create or replace function public.admin_order_counts()
 returns table (stage text, n integer) language sql stable set search_path = '' as $$
-  select o.stage, count(*)::integer from public.orders o group by o.stage;
+  select case when o.cancelled_at is not null then 'cancelled' else o.stage end, count(*)::integer
+    from public.orders o group by 1;
 $$;
 
 -- ---------- استقبال الطلبات أوتوماتيك من EasyOrders ----------
 -- لما حالة الطلب تتغيّر في EasyOrders، بنحرّك المرحلة هنا حسب الجدول ده.
 -- تقدر تزوّد أو تعدّل من Table Editor ← easyorders_status_map.
 -- المرحلة عمرها ما بترجع لورا (مثلاً لو الطلب في "جاري الشحن" مش هيرجع "تم استلام الطلب").
+-- cancels = true: الحالة دي معناها إن الطلب اتلغى.
 create table if not exists public.easyorders_status_map (
   easyorders_status text primary key,
-  stage             text not null references public.stages (key) on update cascade
+  stage             text references public.stages (key) on update cascade
 );
+alter table public.easyorders_status_map alter column stage drop not null;
+alter table public.easyorders_status_map add column if not exists cancels boolean not null default false;
 
 insert into public.easyorders_status_map (easyorders_status, stage) values
   ('shipped',               'shipping'),
@@ -152,6 +162,11 @@ insert into public.easyorders_status_map (easyorders_status, stage) values
   ('with_delivery_company', 'shipping'),
   ('delivered',             'delivered'),
   ('completed',             'delivered')
+on conflict (easyorders_status) do nothing;
+
+insert into public.easyorders_status_map (easyorders_status, stage, cancels) values
+  ('canceled',  null, true),
+  ('cancelled', null, true)
 on conflict (easyorders_status) do nothing;
 
 -- سجل بآخر الرسايل اللي جت من EasyOrders (عشان لو حاجة ماظبطتش نعرف ليه)
@@ -174,13 +189,17 @@ declare
   eo_id    text  := left(nullif(btrim(coalesce(p ->> 'order_id', p ->> 'id', '')), ''), 100);
   num      text  := left(nullif(regexp_replace(btrim(coalesce(p ->> 'short_id', p ->> 'order_number', p ->> 'number', p ->> 'code', p ->> 'reference', '')), '^#', ''), ''), 50);
   eo_stat  text  := lower(nullif(btrim(coalesce(p ->> 'new_status', p ->> 'status', '')), ''));
+  old_stat text  := lower(nullif(btrim(coalesce(p ->> 'old_status', '')), ''));
   cname    text  := left(btrim(coalesce(p ->> 'full_name', p ->> 'name', p ->> 'customer_name', '')), 100);
   cphone   text  := left(btrim(coalesce(p ->> 'phone', p ->> 'phone_number', p ->> 'customer_phone', '')), 30);
   items    jsonb := case when jsonb_typeof(p -> 'cart_items') = 'array' then p -> 'cart_items'
                          when jsonb_typeof(p -> 'items') = 'array' then p -> 'items' else '[]'::jsonb end;
   prod     text;
   target   text;
+  cancel_it  boolean := false;
+  restore_it boolean := false;
   existing public.orders;
+  saved    public.orders;
   result   text;
 begin
   select left(coalesce(string_agg(
@@ -192,7 +211,12 @@ begin
    where coalesce(it -> 'product' ->> 'name', it ->> 'name', it ->> 'title', it -> 'product' ->> 'title') is not null;
 
   if eo_stat is not null then
-    select m.stage into target from public.easyorders_status_map m where m.easyorders_status = eo_stat;
+    select m.stage, m.cancels into target, cancel_it from public.easyorders_status_map m where m.easyorders_status = eo_stat;
+    cancel_it := coalesce(cancel_it, false);
+    -- الطلب يرجع من الإلغاء لو حالته اتغيّرت من "ملغي" لحاجة تانية، أو بقى في مرحلة معروفة (زي الشحن)
+    restore_it := not cancel_it and (
+      target is not null
+      or exists (select 1 from public.easyorders_status_map m where m.easyorders_status = old_stat and m.cancels));
   end if;
 
   if eo_id is null and num is null then
@@ -205,13 +229,14 @@ begin
      limit 1;
 
     if existing.id is null then
-      insert into public.orders (order_number, easyorders_id, customer_name, phone, product, stage, source)
+      insert into public.orders (order_number, easyorders_id, customer_name, phone, product, stage, source, cancelled_at)
       values (
         coalesce(num, left(eo_id, 50)), eo_id, cname, cphone, coalesce(prod, ''),
         coalesce(target, (select s.key from public.stages s order by s.position limit 1)),
-        'easyorders')
-      on conflict do nothing;
-      result := case when found then 'created' else 'duplicate' end;
+        'easyorders', case when cancel_it then now() end)
+      on conflict do nothing
+      returning * into saved;
+      result := case when saved.id is not null then 'created' else 'duplicate' end;
     else
       update public.orders o set
         easyorders_id = coalesce(o.easyorders_id, eo_id),
@@ -222,9 +247,16 @@ begin
           when target is not null
            and (select s.position from public.stages s where s.key = target)
              > (select s.position from public.stages s where s.key = o.stage)
-          then target else o.stage end
-      where o.id = existing.id;
+          then target else o.stage end,
+        cancelled_at = case when cancel_it then coalesce(o.cancelled_at, now())
+                            when restore_it then null
+                            else o.cancelled_at end
+      where o.id = existing.id
+      returning * into saved;
       result := case
+        when cancel_it and existing.cancelled_at is null then 'cancelled'
+        when cancel_it then 'updated (already cancelled)'
+        when restore_it and existing.cancelled_at is not null then 'restored'
         when target is null then 'updated'
         when (select o.stage from public.orders o where o.id = existing.id) = target and existing.stage <> target then 'stage -> ' || target
         else 'updated (stage unchanged)' end;
@@ -237,8 +269,27 @@ begin
   delete from public.easyorders_webhook_log
    where id <= (select max(l.id) - 500 from public.easyorders_webhook_log l);
 
-  return jsonb_build_object('result', result, 'order', coalesce(num, eo_id));
+  -- الـ Edge Function بتستخدم البيانات دي عشان تبعت رسالة واتساب للطلب الجديد
+  return jsonb_build_object(
+    'result',        result,
+    'order',         coalesce(saved.order_number, num, eo_id),
+    'created',       result = 'created',
+    'cancelled',     saved.cancelled_at is not null,
+    'customer_name', saved.customer_name,
+    'phone',         saved.phone,
+    'product',       saved.product);
 end $$;
+
+-- ---------- رسايل الواتساب الأوتوماتيك ----------
+-- سجل بكل رسالة اتبعتت (أو فشلت) للعميل لما طلب جديد يوصل من EasyOrders
+create table if not exists public.whatsapp_log (
+  id        bigint generated always as identity primary key,
+  sent_at   timestamptz not null default now(),
+  order_ref text,
+  to_phone  text,
+  status    text,
+  detail    text
+);
 
 -- ---------- الصلاحيات والحماية (Row Level Security) ----------
 alter table public.stages        enable row level security;
@@ -247,6 +298,7 @@ alter table public.stage_history enable row level security;
 alter table public.admins        enable row level security;
 alter table public.easyorders_status_map  enable row level security;
 alter table public.easyorders_webhook_log enable row level security;
+alter table public.whatsapp_log           enable row level security;
 
 -- الصلاحيات اللي الموقع محتاجها بالظبط (شغالة سواء علّمت على
 -- "Grant API access to new tables automatically" وانت بتعمل المشروع أو لأ).
@@ -259,10 +311,12 @@ grant select on public.stage_history to authenticated;
 grant select on public.admins to authenticated;
 grant select, insert, update, delete on public.easyorders_status_map to authenticated;
 grant select on public.easyorders_webhook_log to authenticated;
+grant select on public.whatsapp_log to authenticated;
 
 -- الزوار (anon) مالهمش أي وصول مباشر للطلبات
 revoke all on public.orders, public.stage_history, public.admins,
-              public.easyorders_status_map, public.easyorders_webhook_log from anon;
+              public.easyorders_status_map, public.easyorders_webhook_log,
+              public.whatsapp_log from anon;
 
 drop policy if exists "everyone can read stages" on public.stages;
 create policy "everyone can read stages" on public.stages
@@ -286,6 +340,10 @@ create policy "admins manage status map" on public.easyorders_status_map
 
 drop policy if exists "admins read webhook log" on public.easyorders_webhook_log;
 create policy "admins read webhook log" on public.easyorders_webhook_log
+  for select to authenticated using (public.is_admin());
+
+drop policy if exists "admins read whatsapp log" on public.whatsapp_log;
+create policy "admins read whatsapp log" on public.whatsapp_log
   for select to authenticated using (public.is_admin());
 
 drop policy if exists "users see own admin row" on public.admins;

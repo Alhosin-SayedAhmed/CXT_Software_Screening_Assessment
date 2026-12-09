@@ -80,6 +80,13 @@
       if (!data || !data.length) throw new Error('الطلب مش موجود');
       return data[0];
     },
+    // إلغاء الطلب أو رجوعه (cancelled_at فاضي = شغال)
+    async setCancelled(id, cancel) {
+      const { data, error } = await db.from('orders')
+        .update({ cancelled_at: cancel ? new Date().toISOString() : null }).eq('id', id).select('id');
+      fail(error);
+      if (!data || !data.length) throw new Error('الطلب مش موجود');
+    },
     async remove(id) {
       const { data, error } = await db.from('orders').delete().eq('id', id).select('id');
       fail(error);
@@ -196,6 +203,7 @@
     };
     mk('', 'الكل', total);
     STAGES.forEach((s) => mk(s.key, s.label, counts[s.key] || 0));
+    mk('cancelled', 'ملغي', counts.cancelled || 0);
   }
 
   function td(label, content, cls) {
@@ -225,6 +233,13 @@
       tag.title = 'الطلب ده اتضاف أوتوماتيك من EasyOrders';
       frag.append(tag);
     }
+    if (o.cancelled_at) {
+      const tag = document.createElement('span');
+      tag.className = 'cancel-tag';
+      tag.textContent = 'ملغي';
+      tag.title = 'اتلغى يوم ' + fmt(o.cancelled_at);
+      frag.append(tag);
+    }
     return frag;
   }
 
@@ -236,6 +251,8 @@
 
     for (const o of orders) {
       const tr = document.createElement('tr');
+      const cancelled = !!o.cancelled_at;
+      if (cancelled) tr.className = 'is-cancelled';
 
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', 'مرحلة الطلب ' + o.order_number);
@@ -253,6 +270,8 @@
           sel.disabled = false;
         }
       });
+      // الطلب الملغي مرحلته متقفلة لحد ما ترجّعه
+      if (cancelled) { sel.disabled = true; sel.title = 'الطلب ملغي. دوس "رجّع الطلب" الأول'; }
 
       const actions = document.createElement('div');
       actions.className = 'actions';
@@ -264,12 +283,17 @@
       );
       if (o.phone) {
         actions.append(btn('واتساب', 'btn-ghost', () => {
-          const msg = `أهلاً ${o.customer_name || ''}، طلبك رقم ${o.order_number} حالياً في مرحلة: ${stageLabel(o.stage)}.\nتقدر تتابع طلبك من هنا: ${trackUrl(o.order_number)}`;
+          const msg = cancelled
+            ? `أهلاً ${o.customer_name || ''}، طلبك رقم ${o.order_number} اتلغى.\nلو عندك أي سؤال ابعتلنا هنا.`
+            : `أهلاً ${o.customer_name || ''}، طلبك رقم ${o.order_number} حالياً في مرحلة: ${stageLabel(o.stage)}.\nتقدر تتابع طلبك من هنا: ${trackUrl(o.order_number)}`;
           window.open('https://wa.me/' + waPhone(o.phone) + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
         }));
       }
       actions.append(
         btn('تعديل', 'btn-ghost', () => openEdit(o.id)),
+        cancelled
+          ? btn('رجّع الطلب', 'btn-ghost', () => setCancelled(o, false))
+          : btn('إلغاء الطلب', 'btn-danger', () => setCancelled(o, true)),
         btn('حذف', 'btn-danger', async () => {
           if (!confirm('متأكد إنك عاوز تحذف الطلب #' + o.order_number + '؟')) return;
           try { await store.remove(o.id); toast('اتحذف'); load(); }
@@ -287,6 +311,18 @@
       );
       tbody.append(tr);
     }
+  }
+
+  async function setCancelled(o, cancel) {
+    const q = cancel
+      ? 'متأكد إنك عاوز تلغي الطلب #' + o.order_number + '؟\nالعميل هيشوف إن الطلب اتلغى.'
+      : 'ترجّع الطلب #' + o.order_number + ' تاني لمرحلة "' + stageLabel(o.stage) + '"؟';
+    if (!confirm(q)) return;
+    try {
+      await store.setCancelled(o.id, cancel);
+      toast(cancel ? '#' + o.order_number + ' اتلغى' : '#' + o.order_number + ' رجع تاني');
+      load();
+    } catch (err) { toast(err.message); }
   }
 
   // ---------- التعديل ----------

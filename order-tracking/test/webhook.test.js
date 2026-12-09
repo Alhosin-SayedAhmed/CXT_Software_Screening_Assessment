@@ -12,6 +12,8 @@ const SECRET = 'test-secret-from-easyorders';
 const FN_URL = 'https://demo.supabase.co/functions/v1/easyorders-webhook';
 let pg;
 let handle;
+let toWhatsAppNumber;
+const ENV = {};
 let sqlClose;
 
 before(async () => {
@@ -20,8 +22,8 @@ before(async () => {
   await resetDb(pg);
 
   // نفس الكود بالظبط، بس بنبدّل الحاجات الخاصة بـ Deno عشان يشتغل في Node
-  const env = { SUPABASE_DB_URL: TEST_DB, EASYORDERS_WEBHOOK_SECRET: SECRET };
-  globalThis.Deno = { env: { get: (k) => env[k] } };
+  Object.assign(ENV, { SUPABASE_DB_URL: TEST_DB, EASYORDERS_WEBHOOK_SECRET: SECRET });
+  globalThis.Deno = { env: { get: (k) => ENV[k] } };
   const src = read('supabase/functions/easyorders-webhook/index.ts');
   assert.ok(src.includes("from 'npm:postgres@3.4.5'") && src.includes('Deno.serve(handle);'));
   const nodeSrc = src
@@ -32,6 +34,7 @@ before(async () => {
   const mod = await import(tmp);
   fs.unlinkSync(tmp);
   handle = mod.handle;
+  toWhatsAppNumber = mod.toWhatsAppNumber;
   sqlClose = () => mod.__sql.end();
 });
 
@@ -178,5 +181,147 @@ test('visitors and the website cannot call the import function or read the log',
   await pg.query('BEGIN');
   await pg.query('SET LOCAL ROLE anon');
   await assert.rejects(pg.query('SELECT * FROM public.easyorders_webhook_log'), /permission denied/);
+  await pg.query('ROLLBACK');
+});
+
+// ---------- الإلغاء ----------
+test('cancelling in EasyOrders cancels the order here, and un-cancelling restores it', async () => {
+  const id = 'cancel-me-1';
+  await post({ ...NEW_ORDER, id });
+  await pg.query("UPDATE public.orders SET stage = 'manufacturing' WHERE easyorders_id = $1", [id]);
+
+  let res = await post({ event_type: 'order-status-update', order_id: id, old_status: 'confirmed', new_status: 'canceled' });
+  assert.equal((await res.json()).results[0].result, 'cancelled');
+  let o = await order(id);
+  assert.ok(o.cancelled_at, 'cancelled');
+  assert.equal(o.stage, 'manufacturing', 'stage kept');
+
+  // العميل بيشوف إنه اتلغى
+  const { rows } = await pg.query('SELECT public.track_order($1) AS o', [id]);
+  assert.ok(rows[0].o.cancelled_at);
+
+  // نفس رسالة الإلغاء تاني متغيّرش وقت الإلغاء
+  await post({ event_type: 'order-status-update', order_id: id, old_status: 'canceled', new_status: 'cancelled' });
+  assert.equal(String((await order(id)).cancelled_at), String(o.cancelled_at));
+
+  // رجع من الإلغاء
+  res = await post({ event_type: 'order-status-update', order_id: id, old_status: 'canceled', new_status: 'confirmed' });
+  assert.equal((await res.json()).results[0].result, 'restored');
+  o = await order(id);
+  assert.equal(o.cancelled_at, null);
+  assert.equal(o.stage, 'manufacturing');
+
+  // اتلغى تاني، وبعدين اتشحن ← يرجع ويتنقل للشحن
+  await post({ event_type: 'order-status-update', order_id: id, new_status: 'cancelled' });
+  assert.ok((await order(id)).cancelled_at);
+  await post({ event_type: 'order-status-update', order_id: id, new_status: 'shipped' });
+  o = await order(id);
+  assert.equal(o.cancelled_at, null);
+  assert.equal(o.stage, 'shipping');
+});
+
+test('an order that arrives already cancelled is saved as cancelled', async () => {
+  await post({ ...NEW_ORDER, id: 'born-cancelled', status: 'canceled' });
+  const o = await order('born-cancelled');
+  assert.ok(o.cancelled_at);
+  assert.equal(o.stage, 'received');
+});
+
+test('admin list and counts treat cancelled orders separately', async () => {
+  const counts = Object.fromEntries((await pg.query('SELECT * FROM public.admin_order_counts()')).rows.map((r) => [r.stage, r.n]));
+  assert.ok(counts.cancelled >= 1);
+  const cancelled = (await pg.query("SELECT order_number, cancelled_at FROM public.admin_list_orders('', 'cancelled')")).rows;
+  assert.ok(cancelled.length >= 1 && cancelled.every((r) => r.cancelled_at));
+  const received = (await pg.query("SELECT cancelled_at FROM public.admin_list_orders('', 'received')")).rows;
+  assert.ok(received.every((r) => r.cancelled_at === null), 'cancelled orders not under a stage');
+  const all = (await pg.query("SELECT 1 FROM public.admin_list_orders('', '')")).rows.length;
+  const total = (await pg.query('SELECT count(*)::int AS n FROM public.orders')).rows[0].n;
+  assert.equal(all, total);
+});
+
+// ---------- رسالة الواتساب ----------
+test('Egyptian phone numbers are converted for WhatsApp', () => {
+  assert.equal(toWhatsAppNumber('01012345678'), '201012345678');
+  assert.equal(toWhatsAppNumber('+20 101 234 5678'), '201012345678');
+  assert.equal(toWhatsAppNumber('00201012345678'), '201012345678');
+  assert.equal(toWhatsAppNumber('1012345678'), '201012345678');
+  assert.equal(toWhatsAppNumber('966501234567'), '966501234567');
+  assert.equal(toWhatsAppNumber('0123'), '');
+  assert.equal(toWhatsAppNumber(''), '');
+});
+
+test('WhatsApp stays off until Meta details are added', async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (...a) => { calls.push(a); return new Response('{}'); };
+  try {
+    await post({ ...NEW_ORDER, id: 'wa-off-1' });
+  } finally { globalThis.fetch = realFetch; }
+  assert.equal(calls.length, 0);
+  const { rows } = await pg.query("SELECT 1 FROM public.whatsapp_log WHERE order_ref = 'wa-off-1'");
+  assert.equal(rows.length, 0);
+});
+
+test('a new order sends one WhatsApp template message with the tracking link', async () => {
+  Object.assign(ENV, { WHATSAPP_TOKEN: 'meta-token', WHATSAPP_PHONE_NUMBER_ID: '1234567890' });
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ messages: [{ id: 'wamid.TEST' }] }), { status: 200 });
+  };
+  try {
+    await post({ ...NEW_ORDER, id: 'uuid-wa-1', short_id: '20001', full_name: 'أحمد\nعلي' });
+    // نفس الطلب تاني، أو تحديث حالة، أو طلب ملغي ← مفيش رسايل زيادة
+    await post({ ...NEW_ORDER, id: 'uuid-wa-1', short_id: '20001' });
+    await post({ event_type: 'order-status-update', order_id: 'uuid-wa-1', new_status: 'shipped' });
+    await post({ ...NEW_ORDER, id: 'uuid-wa-cancelled', status: 'canceled' });
+  } finally { globalThis.fetch = realFetch; }
+
+  assert.equal(calls.length, 1);
+  const c = calls[0];
+  assert.equal(c.url, 'https://graph.facebook.com/v23.0/1234567890/messages');
+  assert.equal(c.init.headers.Authorization, 'Bearer meta-token');
+  assert.equal(c.body.to, '201012345678');
+  assert.equal(c.body.template.name, 'order_tracking');
+  assert.equal(c.body.template.language.code, 'ar');
+  assert.deepEqual(c.body.template.components[0].parameters.map((p) => p.text), [
+    'أحمد علي',
+    '20001',
+    'باور بانك 20000 ×2، كابل Type-C',
+    'https://track.zerocut.shop/track/20001',
+  ]);
+  const { rows } = await pg.query("SELECT status, detail, to_phone FROM public.whatsapp_log WHERE order_ref = '20001'");
+  assert.deepEqual(rows, [{ status: 'sent', detail: 'wamid.TEST', to_phone: '201012345678' }]);
+});
+
+test('a WhatsApp failure is logged and never blocks the order', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'Template name does not exist' } }), { status: 404 });
+  let res;
+  try {
+    res = await post({ ...NEW_ORDER, id: 'uuid-wa-2', short_id: '20002' });
+    await post({ ...NEW_ORDER, id: 'uuid-wa-3', short_id: '20003', phone: '123' });
+    globalThis.fetch = async () => { throw new Error('network down'); };
+    await post({ ...NEW_ORDER, id: 'uuid-wa-4', short_id: '20004' });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete ENV.WHATSAPP_TOKEN;
+    delete ENV.WHATSAPP_PHONE_NUMBER_ID;
+  }
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.results, [{ result: 'created', order: '20002' }], 'no customer data echoed back');
+  assert.ok(await order('uuid-wa-2'));
+  const { rows } = await pg.query("SELECT order_ref, status, detail FROM public.whatsapp_log WHERE order_ref IN ('20002','20003','20004') ORDER BY id");
+  assert.deepEqual(rows.map((r) => [r.order_ref, r.status]), [['20002', 'failed'], ['20003', 'skipped'], ['20004', 'failed']]);
+  assert.match(rows[0].detail, /404 Template name does not exist/);
+  assert.match(rows[2].detail, /network down/);
+});
+
+test('visitors cannot read the WhatsApp log', async () => {
+  await pg.query('BEGIN');
+  await pg.query('SET LOCAL ROLE anon');
+  await assert.rejects(pg.query('SELECT * FROM public.whatsapp_log'), /permission denied/);
   await pg.query('ROLLBACK');
 });

@@ -8,7 +8,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 // بيمسح كل حاجة ويعمل الجداول من الأول (زي مشروع Supabase جديد)
 async function resetDb(pg) {
-  await pg.query(`DROP TABLE IF EXISTS public.stage_history, public.orders, public.admins, public.stages,
+  await pg.query(`DROP TABLE IF EXISTS public.whatsapp_log, public.stage_history, public.orders, public.admins, public.stages,
                   public.easyorders_status_map, public.easyorders_webhook_log CASCADE`);
   await pg.query('DROP SCHEMA IF EXISTS auth CASCADE');
   await pg.query(read('test/supabase-stub.sql'));
