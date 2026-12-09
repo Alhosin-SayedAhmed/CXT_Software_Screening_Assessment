@@ -200,7 +200,8 @@
   async function init() {
     const cfg = APP.cfg;
     if (cfg.STORE_NAME) {
-      $('storeLink').textContent = cfg.STORE_NAME;
+      const logo = $('storeLink').querySelector('img');
+      if (logo) logo.alt = cfg.STORE_NAME; else $('storeLink').textContent = cfg.STORE_NAME;
       document.title = 'تتبع طلبك — ' + cfg.STORE_NAME;
     }
     const waNum = String(cfg.STORE_WHATSAPP || '').replace(/\D/g, '');
