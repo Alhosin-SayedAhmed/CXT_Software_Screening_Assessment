@@ -5,8 +5,8 @@
 // المفتاح ده "عام" ومعمول عشان يتحط في الموقع، والداتا محمية بقواعد Row Level Security.
 // أوعى تحط هنا مفتاح service_role أو secret أبداً.
 window.APP_CONFIG = {
-  SUPABASE_URL: 'https://YOUR-PROJECT.supabase.co',
-  SUPABASE_KEY: 'YOUR-ANON-OR-PUBLISHABLE-KEY',
+  SUPABASE_URL: 'https://jdjkmicbpobilyilynwl.supabase.co',
+  SUPABASE_KEY: 'sb_publishable_TKGSOhc4SIJ7yo-DZD0-eg_HNcRP2EH',
 
   // اسم المتجر ولينكه (بيظهروا في صفحة التتبع)
   STORE_NAME: 'ZeroCut',
