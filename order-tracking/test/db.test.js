@@ -3,12 +3,8 @@
 //   TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/tracker_test npm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 const { Client } = require('pg');
-
-const TEST_DB = process.env.TEST_DATABASE_URL || 'postgresql://tracker:tracker@localhost:5432/tracker_test';
-const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const { TEST_DB, resetDb } = require('./helpers');
 
 let pg;
 let adminId;
@@ -36,11 +32,7 @@ async function as(who, sql, params = []) {
 before(async () => {
   pg = new Client({ connectionString: TEST_DB });
   await pg.connect();
-  await pg.query('DROP TABLE IF EXISTS public.stage_history, public.orders, public.admins, public.stages CASCADE');
-  await pg.query('DROP SCHEMA IF EXISTS auth CASCADE');
-  await pg.query(read('test/supabase-stub.sql'));
-  await pg.query(read('supabase/schema.sql'));
-  await pg.query(read('supabase/schema.sql')); // تشغيله مرتين لازم يبقى آمن
+  await resetDb(pg);
 
   adminId = (await pg.query("INSERT INTO auth.users (email) VALUES ('owner@test.local') RETURNING id")).rows[0].id;
   strangerId = (await pg.query("INSERT INTO auth.users (email) VALUES ('stranger@test.local') RETURNING id")).rows[0].id;

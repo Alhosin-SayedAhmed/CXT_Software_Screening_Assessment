@@ -215,6 +215,19 @@
     return b;
   }
 
+  function numberCell(o) {
+    const frag = document.createDocumentFragment();
+    frag.append('#' + o.order_number);
+    if (o.source === 'easyorders') {
+      const tag = document.createElement('span');
+      tag.className = 'auto-tag';
+      tag.textContent = 'EasyOrders';
+      tag.title = 'الطلب ده اتضاف أوتوماتيك من EasyOrders';
+      frag.append(tag);
+    }
+    return frag;
+  }
+
   function renderRows(orders) {
     ordersById = new Map(orders.map((o) => [o.id, o]));
     const tbody = $('rows');
@@ -265,7 +278,7 @@
       );
 
       tr.append(
-        td('', '#' + o.order_number, 'num'),
+        td('', numberCell(o), 'num'),
         td('العميل', [o.customer_name, o.phone].filter(Boolean).join(' — ')),
         td('المنتج', o.product),
         td('المرحلة', sel),

@@ -1,0 +1,19 @@
+// أدوات مشتركة للاختبارات
+const fs = require('fs');
+const path = require('path');
+
+// داتابيس للتجربة بس — الاختبارات بتمسح الجداول
+const TEST_DB = process.env.TEST_DATABASE_URL || 'postgresql://tracker:tracker@localhost:5432/tracker_test';
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+// بيمسح كل حاجة ويعمل الجداول من الأول (زي مشروع Supabase جديد)
+async function resetDb(pg) {
+  await pg.query(`DROP TABLE IF EXISTS public.stage_history, public.orders, public.admins, public.stages,
+                  public.easyorders_status_map, public.easyorders_webhook_log CASCADE`);
+  await pg.query('DROP SCHEMA IF EXISTS auth CASCADE');
+  await pg.query(read('test/supabase-stub.sql'));
+  await pg.query(read('supabase/schema.sql'));
+  await pg.query(read('supabase/schema.sql')); // تشغيله مرتين لازم يبقى آمن
+}
+
+module.exports = { TEST_DB, read, resetDb };

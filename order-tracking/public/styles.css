@@ -344,3 +344,8 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .login-btn { width: 100%; margin-top: 14px; }
 td.when { white-space: nowrap; color: var(--muted); font-size: .88rem; }
 label.mt { margin-top: 12px; }
+.auto-tag {
+  display: inline-block; margin-inline-start: 6px; vertical-align: middle;
+  font-size: .7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand); direction: ltr;
+}

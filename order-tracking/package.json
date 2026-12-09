@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "start": "node dev-server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
     "vendor": "node -e \"require('fs').copyFileSync(require.resolve('@supabase/supabase-js/dist/umd/supabase.js'), 'public/vendor/supabase.js')\""
   },
   "engines": {
@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@supabase/supabase-js": "2.118.0",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "postgres": "3.4.5"
   }
 }

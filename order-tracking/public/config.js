@@ -9,6 +9,6 @@ window.APP_CONFIG = {
   SUPABASE_KEY: 'YOUR-ANON-OR-PUBLISHABLE-KEY',
 
   // اسم المتجر ولينكه (بيظهروا في صفحة التتبع)
-  STORE_NAME: 'متجري',
-  STORE_URL: '',
+  STORE_NAME: 'ZeroCut',
+  STORE_URL: 'https://www.zerocut.shop',
 };

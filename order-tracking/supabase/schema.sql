@@ -49,6 +49,10 @@ create table if not exists public.stage_history (
 create index if not exists stage_history_order_id_idx on public.stage_history (order_id);
 create index if not exists orders_updated_at_idx on public.orders (updated_at desc);
 
+-- طلبات EasyOrders: رقم الطلب عندهم، ومصدر الطلب (manual = إضافة يدوية، easyorders = أوتوماتيك)
+alter table public.orders add column if not exists easyorders_id text unique;
+alter table public.orders add column if not exists source text not null default 'manual';
+
 -- ---------- الأدمن ----------
 -- مين مسموح له يدخل لوحة التحكم. ضيف نفسك بالسطر اللي في آخر الملف.
 create table if not exists public.admins (
@@ -106,7 +110,9 @@ returns json language sql stable security definer set search_path = '' as $$
     ), '[]'::json)
   )
   from public.orders o
-  where o.order_number = left(regexp_replace(btrim(coalesce(p_order_number, '')), '^#', ''), 50);
+  where o.order_number = left(regexp_replace(btrim(coalesce(p_order_number, '')), '^#', ''), 50)
+     or o.easyorders_id = left(regexp_replace(btrim(coalesce(p_order_number, '')), '^#', ''), 100)
+  limit 1;
 $$;
 
 -- ---------- لوحة التحكم ----------
@@ -117,7 +123,8 @@ returns setof public.orders language sql stable set search_path = '' as $$
   where (coalesce(p_search, '') = ''
          or o.order_number  ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
          or o.customer_name ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
-         or o.phone         ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%')
+         or o.phone         ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
+         or o.easyorders_id ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%')
     and (coalesce(p_stage, '') = '' or o.stage = p_stage)
   order by o.updated_at desc, o.id desc
   limit 500;
@@ -128,14 +135,122 @@ returns table (stage text, n integer) language sql stable set search_path = '' a
   select o.stage, count(*)::integer from public.orders o group by o.stage;
 $$;
 
+-- ---------- استقبال الطلبات أوتوماتيك من EasyOrders ----------
+-- لما حالة الطلب تتغيّر في EasyOrders، بنحرّك المرحلة هنا حسب الجدول ده.
+-- تقدر تزوّد أو تعدّل من Table Editor ← easyorders_status_map.
+-- المرحلة عمرها ما بترجع لورا (مثلاً لو الطلب في "جاري الشحن" مش هيرجع "تم استلام الطلب").
+create table if not exists public.easyorders_status_map (
+  easyorders_status text primary key,
+  stage             text not null references public.stages (key) on update cascade
+);
+
+insert into public.easyorders_status_map (easyorders_status, stage) values
+  ('shipped',               'shipping'),
+  ('shipping',              'shipping'),
+  ('in_delivery',           'shipping'),
+  ('out_for_delivery',      'shipping'),
+  ('with_delivery_company', 'shipping'),
+  ('delivered',             'delivered'),
+  ('completed',             'delivered')
+on conflict (easyorders_status) do nothing;
+
+-- سجل بآخر الرسايل اللي جت من EasyOrders (عشان لو حاجة ماظبطتش نعرف ليه)
+create table if not exists public.easyorders_webhook_log (
+  id          bigint generated always as identity primary key,
+  received_at timestamptz not null default now(),
+  event       text,
+  order_ref   text,
+  result      text,
+  payload     jsonb
+);
+
+-- بتستقبل رسالة EasyOrders وتضيف الطلب أو تحدّثه. بتتنادي من الـ Edge Function بس.
+create or replace function public.easyorders_ingest(payload jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  -- بعض الرسايل بتبقى البيانات فيها جوه "data"
+  p        jsonb := case when jsonb_typeof(payload -> 'data') = 'object' then payload || (payload -> 'data') else payload end;
+  ev       text  := lower(coalesce(p ->> 'event_type', p ->> 'event', p ->> 'type', ''));
+  eo_id    text  := left(nullif(btrim(coalesce(p ->> 'order_id', p ->> 'id', '')), ''), 100);
+  num      text  := left(nullif(regexp_replace(btrim(coalesce(p ->> 'short_id', p ->> 'order_number', p ->> 'number', p ->> 'code', p ->> 'reference', '')), '^#', ''), ''), 50);
+  eo_stat  text  := lower(nullif(btrim(coalesce(p ->> 'new_status', p ->> 'status', '')), ''));
+  cname    text  := left(btrim(coalesce(p ->> 'full_name', p ->> 'name', p ->> 'customer_name', '')), 100);
+  cphone   text  := left(btrim(coalesce(p ->> 'phone', p ->> 'phone_number', p ->> 'customer_phone', '')), 30);
+  items    jsonb := case when jsonb_typeof(p -> 'cart_items') = 'array' then p -> 'cart_items'
+                         when jsonb_typeof(p -> 'items') = 'array' then p -> 'items' else '[]'::jsonb end;
+  prod     text;
+  target   text;
+  existing public.orders;
+  result   text;
+begin
+  select left(coalesce(string_agg(
+           coalesce(it -> 'product' ->> 'name', it ->> 'name', it ->> 'title', it -> 'product' ->> 'title')
+           || case when coalesce((it ->> 'quantity')::numeric, 1) > 1 then ' ×' || (it ->> 'quantity') else '' end,
+           '، '), ''), 200)
+    into prod
+    from jsonb_array_elements(items) it
+   where coalesce(it -> 'product' ->> 'name', it ->> 'name', it ->> 'title', it -> 'product' ->> 'title') is not null;
+
+  if eo_stat is not null then
+    select m.stage into target from public.easyorders_status_map m where m.easyorders_status = eo_stat;
+  end if;
+
+  if eo_id is null and num is null then
+    result := 'ignored: no order id';
+  else
+    select * into existing from public.orders o
+     where (eo_id is not null and (o.easyorders_id = eo_id or o.order_number = left(eo_id, 50)))
+        or (num is not null and o.order_number = num)
+     order by (o.easyorders_id = eo_id) desc nulls last
+     limit 1;
+
+    if existing.id is null then
+      insert into public.orders (order_number, easyorders_id, customer_name, phone, product, stage, source)
+      values (
+        coalesce(num, left(eo_id, 50)), eo_id, cname, cphone, coalesce(prod, ''),
+        coalesce(target, (select s.key from public.stages s order by s.position limit 1)),
+        'easyorders')
+      on conflict do nothing;
+      result := case when found then 'created' else 'duplicate' end;
+    else
+      update public.orders o set
+        easyorders_id = coalesce(o.easyorders_id, eo_id),
+        customer_name = case when o.customer_name = '' then cname else o.customer_name end,
+        phone         = case when o.phone = '' then cphone else o.phone end,
+        product       = case when o.product = '' then coalesce(prod, '') else o.product end,
+        stage = case
+          when target is not null
+           and (select s.position from public.stages s where s.key = target)
+             > (select s.position from public.stages s where s.key = o.stage)
+          then target else o.stage end
+      where o.id = existing.id;
+      result := case
+        when target is null then 'updated'
+        when (select o.stage from public.orders o where o.id = existing.id) = target and existing.stage <> target then 'stage -> ' || target
+        else 'updated (stage unchanged)' end;
+    end if;
+  end if;
+
+  insert into public.easyorders_webhook_log (event, order_ref, result, payload)
+  values (nullif(ev, ''), coalesce(num, eo_id), result || coalesce(' [status: ' || eo_stat || ']', ''), payload);
+  -- نحتفظ بآخر 500 رسالة بس
+  delete from public.easyorders_webhook_log
+   where id <= (select max(l.id) - 500 from public.easyorders_webhook_log l);
+
+  return jsonb_build_object('result', result, 'order', coalesce(num, eo_id));
+end $$;
+
 -- ---------- الصلاحيات والحماية (Row Level Security) ----------
 alter table public.stages        enable row level security;
 alter table public.orders        enable row level security;
 alter table public.stage_history enable row level security;
 alter table public.admins        enable row level security;
+alter table public.easyorders_status_map  enable row level security;
+alter table public.easyorders_webhook_log enable row level security;
 
 -- الزوار (anon) مالهمش أي وصول مباشر للطلبات
-revoke all on public.orders, public.stage_history, public.admins from anon;
+revoke all on public.orders, public.stage_history, public.admins,
+              public.easyorders_status_map, public.easyorders_webhook_log from anon;
 
 drop policy if exists "everyone can read stages" on public.stages;
 create policy "everyone can read stages" on public.stages
@@ -153,6 +268,14 @@ drop policy if exists "admins read history" on public.stage_history;
 create policy "admins read history" on public.stage_history
   for select to authenticated using (public.is_admin());
 
+drop policy if exists "admins manage status map" on public.easyorders_status_map;
+create policy "admins manage status map" on public.easyorders_status_map
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "admins read webhook log" on public.easyorders_webhook_log;
+create policy "admins read webhook log" on public.easyorders_webhook_log
+  for select to authenticated using (public.is_admin());
+
 drop policy if exists "users see own admin row" on public.admins;
 create policy "users see own admin row" on public.admins
   for select to authenticated using (user_id = auth.uid());
@@ -162,6 +285,8 @@ revoke execute on function public.admin_order_counts() from public, anon;
 grant execute on function public.admin_list_orders(text, text) to authenticated;
 grant execute on function public.admin_order_counts() to authenticated;
 grant execute on function public.track_order(text) to anon, authenticated;
+-- استقبال EasyOrders: الـ Edge Function بس (بتتصل بحساب الداتابيس نفسه)
+revoke execute on function public.easyorders_ingest(jsonb) from public, anon, authenticated;
 grant execute on function public.is_admin() to anon, authenticated;
 
 -- ============================================================
