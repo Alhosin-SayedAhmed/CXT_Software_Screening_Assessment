@@ -58,7 +58,14 @@ test('admin can add, update, list and delete orders', async () => {
   assert.equal(list.rows[0].stage, 'manufacturing');
 
   const counts = await as(adminId, 'SELECT * FROM public.admin_order_counts()');
-  assert.deepEqual(counts.rows, [{ stage: 'manufacturing', n: 1 }]);
+  assert.deepEqual(counts.rows, [{ stage: 'manufacturing', n: 1 }, { stage: 'wa_pending', n: 1 }]);
+
+  // زرار الواتساب: بعد ما يتبعت، الطلب يخرج من "لسه مابعتلوش واتساب"
+  assert.equal((await as(adminId, "SELECT 1 FROM public.admin_list_orders('', 'wa_pending')")).rows.length, 1);
+  await as(adminId, 'UPDATE public.orders SET whatsapp_sent_at = now() WHERE id = $1', [id]);
+  assert.equal((await as(adminId, "SELECT 1 FROM public.admin_list_orders('', 'wa_pending')")).rows.length, 0);
+  assert.deepEqual((await as(adminId, 'SELECT * FROM public.admin_order_counts()')).rows,
+    [{ stage: 'manufacturing', n: 1 }, { stage: 'wa_pending', n: 0 }]);
 
   const hist = await as(adminId, 'SELECT stage FROM public.stage_history WHERE order_id = $1 ORDER BY id', [id]);
   assert.deepEqual(hist.rows.map((r) => r.stage), ['received', 'manufacturing']);

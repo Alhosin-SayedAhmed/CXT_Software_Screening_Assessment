@@ -80,6 +80,11 @@
       if (!data || !data.length) throw new Error('الطلب مش موجود');
       return data[0];
     },
+    // بيسجّل إنك بعت للعميل واتساب
+    async markWhatsApp(id) {
+      const { error } = await db.from('orders').update({ whatsapp_sent_at: new Date().toISOString() }).eq('id', id);
+      fail(error);
+    },
     // إلغاء الطلب أو رجوعه (cancelled_at فاضي = شغال)
     async setCancelled(id, cancel) {
       const { data, error } = await db.from('orders')
@@ -110,6 +115,25 @@
 
   function trackUrl(number) {
     return location.origin + '/track/' + encodeURIComponent(number);
+  }
+
+  // الرسالة اللي بتتكتب للعميل لوحدها لما تدوس "ابعت واتساب"
+  function waMessage(o) {
+    const store = APP.cfg.STORE_NAME || 'متجرنا';
+    const hi = o.customer_name ? `أهلاً ${o.customer_name}` : 'أهلاً بيك';
+    if (o.cancelled_at) {
+      return `${hi}،\nطلبك رقم ${o.order_number} من ${store} اتلغى.\nلو عندك أي سؤال ابعتلنا هنا.`;
+    }
+    const lines = [
+      `${hi}، شكراً لطلبك من ${store} 🔋`,
+      '',
+      `🧾 رقم الطلب: ${o.order_number}`,
+    ];
+    if (o.product) lines.push(`📦 المنتجات: ${o.product}`);
+    lines.push(`📍 حالة طلبك دلوقتي: ${stageLabel(o.stage)}`);
+    if (o.note) lines.push(`📝 ${o.note}`);
+    lines.push('', 'تقدر تتابع طلبك خطوة بخطوة من هنا:', trackUrl(o.order_number));
+    return lines.join('\n');
   }
 
   // تحويل رقم مصري 01xxxxxxxxx لصيغة واتساب 201xxxxxxxxx
@@ -189,7 +213,7 @@
   function renderChips(counts) {
     const box = $('chips');
     box.replaceChildren();
-    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const total = Object.entries(counts).reduce((a, [k, n]) => (k === 'wa_pending' ? a : a + n), 0);
     const mk = (key, label, n) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -202,6 +226,7 @@
       box.append(b);
     };
     mk('', 'الكل', total);
+    mk('wa_pending', '📱 لسه مابعتلوش واتساب', counts.wa_pending || 0);
     STAGES.forEach((s) => mk(s.key, s.label, counts[s.key] || 0));
     mk('cancelled', 'ملغي', counts.cancelled || 0);
   }
@@ -282,12 +307,16 @@
         }),
       );
       if (o.phone) {
-        actions.append(btn('واتساب', 'btn-ghost', () => {
-          const msg = cancelled
-            ? `أهلاً ${o.customer_name || ''}، طلبك رقم ${o.order_number} اتلغى.\nلو عندك أي سؤال ابعتلنا هنا.`
-            : `أهلاً ${o.customer_name || ''}، طلبك رقم ${o.order_number} حالياً في مرحلة: ${stageLabel(o.stage)}.\nتقدر تتابع طلبك من هنا: ${trackUrl(o.order_number)}`;
-          window.open('https://wa.me/' + waPhone(o.phone) + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
-        }));
+        const sent = !!o.whatsapp_sent_at;
+        const waBtn = btn(sent ? 'واتساب ✓' : 'ابعت واتساب', sent ? 'btn-ghost' : 'btn-wa', () => {
+          // بيفتح واتساب على موبايلك أو الكمبيوتر والرسالة مكتوبة، وانت بتدوس إرسال
+          window.open('https://wa.me/' + waPhone(o.phone) + '?text=' + encodeURIComponent(waMessage(o)), '_blank', 'noopener');
+          waBtn.textContent = 'واتساب ✓';
+          waBtn.className = 'btn-sm btn-ghost';
+          store.markWhatsApp(o.id).catch(() => {});
+        });
+        if (sent) waBtn.title = 'اتبعت آخر مرة يوم ' + fmt(o.whatsapp_sent_at);
+        actions.append(waBtn);
       }
       actions.append(
         btn('تعديل', 'btn-ghost', () => openEdit(o.id)),

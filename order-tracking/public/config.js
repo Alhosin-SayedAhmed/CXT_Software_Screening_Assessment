@@ -11,4 +11,7 @@ window.APP_CONFIG = {
   // اسم المتجر ولينكه (بيظهروا في صفحة التتبع)
   STORE_NAME: 'ZeroCut',
   STORE_URL: 'https://www.zerocut.shop',
+
+  // رقم واتساب المتجر: بيظهر للعميل زرار "كلمنا واتساب". سيبه فاضي '' لو مش عاوزه يظهر.
+  STORE_WHATSAPP: '201035056187',
 };

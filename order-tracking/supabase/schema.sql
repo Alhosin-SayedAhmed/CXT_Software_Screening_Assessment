@@ -54,6 +54,8 @@ alter table public.orders add column if not exists easyorders_id text unique;
 alter table public.orders add column if not exists source text not null default 'manual';
 -- لو الطلب اتلغى: وقت الإلغاء. فاضي = الطلب شغال عادي.
 alter table public.orders add column if not exists cancelled_at timestamptz;
+-- آخر مرة اتبعت للعميل رسالة واتساب من زرار لوحة التحكم. فاضي = لسه ماتبعتلوش.
+alter table public.orders add column if not exists whatsapp_sent_at timestamptz;
 
 -- ---------- الأدمن ----------
 -- مين مسموح له يدخل لوحة التحكم. ضيف نفسك بالسطر اللي في آخر الملف.
@@ -128,9 +130,11 @@ returns setof public.orders language sql stable set search_path = '' as $$
          or o.customer_name ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
          or o.phone         ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%'
          or o.easyorders_id ilike '%' || replace(replace(replace(p_search, '\', '\\'), '%', '\%'), '_', '\_') || '%')
-    -- p_stage: فاضي = الكل، 'cancelled' = الملغي بس، غير كده = المرحلة دي من غير الملغي
+    -- p_stage: فاضي = الكل، 'cancelled' = الملغي بس، 'wa_pending' = لسه مابعتلوش واتساب،
+    -- غير كده = المرحلة دي من غير الملغي
     and (case when coalesce(p_stage, '') = '' then true
               when p_stage = 'cancelled' then o.cancelled_at is not null
+              when p_stage = 'wa_pending' then o.whatsapp_sent_at is null and o.cancelled_at is null and o.phone <> ''
               else o.stage = p_stage and o.cancelled_at is null end)
   order by o.updated_at desc, o.id desc
   limit 500;
@@ -139,7 +143,10 @@ $$;
 create or replace function public.admin_order_counts()
 returns table (stage text, n integer) language sql stable set search_path = '' as $$
   select case when o.cancelled_at is not null then 'cancelled' else o.stage end, count(*)::integer
-    from public.orders o group by 1;
+    from public.orders o group by 1
+  union all
+  select 'wa_pending', count(*)::integer from public.orders o
+   where o.whatsapp_sent_at is null and o.cancelled_at is null and o.phone <> '';
 $$;
 
 -- ---------- استقبال الطلبات أوتوماتيك من EasyOrders ----------

@@ -138,6 +138,10 @@
       list.append(li);
     });
 
+    // زرار "كلمنا واتساب" يبقى فيه رقم الطلب جاهز
+    const wa = $('waContact');
+    if (wa) wa.href = wa.href.split('?')[0] + '?text=' + encodeURIComponent('أهلاً، عندي سؤال عن طلب رقم ' + o.order_number);
+
     const note = $('rNote');
     if (o.note) { note.textContent = o.note; note.classList.remove('hidden'); }
     else note.classList.add('hidden');
@@ -198,6 +202,17 @@
     if (cfg.STORE_NAME) {
       $('storeLink').textContent = cfg.STORE_NAME;
       document.title = 'تتبع طلبك — ' + cfg.STORE_NAME;
+    }
+    const waNum = String(cfg.STORE_WHATSAPP || '').replace(/\D/g, '');
+    if (waNum) {
+      const wa = document.createElement('a');
+      wa.id = 'waContact';
+      wa.className = 'wa-contact';
+      wa.target = '_blank';
+      wa.rel = 'noopener';
+      wa.href = 'https://wa.me/' + waNum;
+      wa.textContent = '💬 عندك سؤال؟ كلمنا واتساب';
+      $('foot').append(wa);
     }
     if (cfg.STORE_URL) {
       $('storeLink').href = cfg.STORE_URL;
