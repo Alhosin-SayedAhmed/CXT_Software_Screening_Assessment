@@ -12,6 +12,8 @@ async function resetDb(pg) {
                   public.easyorders_status_map, public.easyorders_webhook_log CASCADE`);
   await pg.query('DROP SCHEMA IF EXISTS auth CASCADE');
   await pg.query(read('test/supabase-stub.sql'));
+  // SUPABASE_AUTO_GRANTS=1 ← زي المشروع اللي متعلّم فيه "Grant API access to new tables automatically"
+  if (process.env.SUPABASE_AUTO_GRANTS === '1') await pg.query(read('test/supabase-auto-grants.sql'));
   await pg.query(read('supabase/schema.sql'));
   await pg.query(read('supabase/schema.sql')); // تشغيله مرتين لازم يبقى آمن
 }

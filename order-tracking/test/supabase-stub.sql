@@ -22,7 +22,7 @@ $$;
 grant usage on schema public, auth to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
 
--- Supabase بيدّي anon و authenticated صلاحيات على كل جداول public، والحماية بتبقى بالـ RLS
-alter default privileges in schema public grant all on tables to anon, authenticated;
-alter default privileges in schema public grant all on sequences to anon, authenticated;
-alter default privileges in schema public grant execute on functions to anon, authenticated;
+-- أسوأ حالة: مفيش أي صلاحيات تلقائية (لما "Grant API access to new tables automatically" مش متعلّم)
+alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
+alter default privileges in schema public revoke execute on functions from public, anon, authenticated;

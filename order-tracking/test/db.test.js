@@ -87,8 +87,9 @@ test('visitors cannot read or change orders directly', async () => {
   await assert.rejects(as('anon', 'SELECT * FROM public.stage_history'), /permission denied/);
   await assert.rejects(as('anon', "INSERT INTO public.orders (order_number) VALUES ('hack')"), /permission denied/);
   await assert.rejects(as('anon', "SELECT * FROM public.admin_list_orders('', '')"), /permission denied/);
-  const upd = await as('anon', "UPDATE public.stages SET label = 'x'");
-  assert.equal(upd.rowCount, 0, 'RLS: visitors can read stages but change nothing');
+  // حسب إعداد المشروع: يا إما مرفوض، يا إما بيعدّل 0 صفوف (RLS)
+  const upd = await as('anon', "UPDATE public.stages SET label = 'x'").catch((e) => e);
+  assert.ok(upd instanceof Error ? /permission denied/.test(upd.message) : upd.rowCount === 0, 'visitors cannot change stages');
   const { rows } = await as('anon', "SELECT label FROM public.stages WHERE key = 'received'");
   assert.equal(rows[0].label, 'تم استلام الطلب');
 });
@@ -101,7 +102,7 @@ test('logged-in users who are not admins see nothing and cannot write', async ()
   const upd = await as(strangerId, "UPDATE public.orders SET stage = 'delivered'");
   assert.equal(upd.rowCount, 0);
   await assert.rejects(as(strangerId, "INSERT INTO public.orders (order_number) VALUES ('x1')"), /row-level security/);
-  await assert.rejects(as(strangerId, 'INSERT INTO public.admins (user_id) VALUES ($1)', [strangerId]), /row-level security/);
+  await assert.rejects(as(strangerId, 'INSERT INTO public.admins (user_id) VALUES ($1)', [strangerId]), /row-level security|permission denied/);
   const isAdmin = await as(strangerId, 'SELECT public.is_admin() AS a');
   assert.equal(isAdmin.rows[0].a, false);
   const ownerIsAdmin = await as(adminId, 'SELECT public.is_admin() AS a');

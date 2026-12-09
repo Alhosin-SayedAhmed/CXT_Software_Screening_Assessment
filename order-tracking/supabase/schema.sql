@@ -248,6 +248,18 @@ alter table public.admins        enable row level security;
 alter table public.easyorders_status_map  enable row level security;
 alter table public.easyorders_webhook_log enable row level security;
 
+-- الصلاحيات اللي الموقع محتاجها بالظبط (شغالة سواء علّمت على
+-- "Grant API access to new tables automatically" وانت بتعمل المشروع أو لأ).
+-- الـ RLS تحت هي اللي بتحدد مين يشوف إيه.
+grant usage on schema public to anon, authenticated;
+grant select on public.stages to anon, authenticated;
+grant insert, update, delete on public.stages to authenticated;
+grant select, insert, update, delete on public.orders to authenticated;
+grant select on public.stage_history to authenticated;
+grant select on public.admins to authenticated;
+grant select, insert, update, delete on public.easyorders_status_map to authenticated;
+grant select on public.easyorders_webhook_log to authenticated;
+
 -- الزوار (anon) مالهمش أي وصول مباشر للطلبات
 revoke all on public.orders, public.stage_history, public.admins,
               public.easyorders_status_map, public.easyorders_webhook_log from anon;
